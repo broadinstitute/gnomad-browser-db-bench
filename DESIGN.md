@@ -73,6 +73,32 @@ GCS beat every database on cost-per-query at equal hot-path latency?*
 `gcs-cache` the cache **is** the system under test, so we measure *with* it: cold = cache-miss → GCS
 Hail; warm = cache-hit.
 
+**Bifurcated reporting (fairness):** a genes-only cache structurally cannot answer the tail, so we
+never average across the whole workload. The dashboard splits results into **cacheable (gene-views)**
+— O(1) lookup vs DB query latency — and **uncacheable (ad-hoc region/search/variant-by-id)** — where
+the cache falls back to `hail-gcs` baseline latency. This frames the cache as a hot-path topology
+optimization, not a universal DB replacement.
+
+### Axis 3 — browser-direct / client-side topology (`wasm-gcs`)
+
+The logical extreme of the GCS direction: **no API server and no server-side datastore** — the browser
+queries object storage directly over HTTP Range requests. Object storage is the only backend; cost is
+~$0 compute. Two variants:
+
+| Variant | Mechanism | New code |
+|---------|-----------|----------|
+| `wasm-gcs-cached` | Browser `fetch()`es the precomputed `{gene_id}.json` blobs (from the `gcs-cache` build) directly from GCS — **no WASM**. Hot path only. | ~none (frontend fetch) |
+| `wasm-gcs-duckdb` | **DuckDB-WASM** over Parquet on GCS: `SELECT … WHERE contig=? AND pos BETWEEN ?` runs in-browser with row-group/statistics pruning over Range reads. Handles ad-hoc region/search. Reuses the existing Parquet export. | DuckDB-WASM wiring in the frontend |
+
+Rejected: compiling genohype-core to WASM to query raw Hail directly — requires rewriting the decoder's
+blocking-I/O layer to async-fetch, porting the bespoke index/codec stack to WASM, and owning the format;
+buys nothing over DuckDB-WASM here since we already export Parquet (see chat 102 for the full caveat).
+
+**Methodology:** not an axis-1 arm (no shared API). Benchmarked from a **headless browser (Playwright)**
+in a fixed GCP zone to control RTT, measuring `range_request_RTTs → wasm_decode_ms → payload_bytes`.
+Caveats that become findings: CORS (configure on our export bucket), RTT-bound latency (dependent Range
+reads serialize round-trips), one-time WASM module load (~MB). The TS dashboard hosts the WASM path.
+
 ## Database schemas & models
 
 - **Elasticsearch:** loader reproduces the prod mapping exactly (`elasticsearch_export.py`,
@@ -175,7 +201,12 @@ Phase 0; results feed the disk/$ -per-arm table.
   sweep, axis-2; collect split timing + payload + resource samples → SQLite.
   *Context:* `gnomad-lr/development/benchmark-haplotype.ts`, `axaou-rust/.../loadtest/db.rs`.
 - **Phase 6 — Dashboard.** `frontend/src/pages/Benchmark.tsx` (new): box plots (latency dist), stacked
-  bars (DB vs decode), concurrency-saturation curves, disk/$ table; SVG/PDF export.
+  bars (DB vs decode), concurrency-saturation curves, disk/$ table; SVG/PDF export. Bifurcated cache
+  reporting (cacheable vs uncacheable).
+- **Phase 7 — Axis 3 (browser-direct).** Frontend `fetch()` of cache blobs from GCS (`wasm-gcs-cached`)
+  + DuckDB-WASM over Parquet on GCS (`wasm-gcs-duckdb`); CORS on the export bucket; a Playwright timing
+  harness (fixed GCP zone) capturing Range-read RTTs + WASM-decode + payload. *Context:* the Parquet
+  export from Phase 2, the workload defs from Phase 5.
 
 ## Decision pending
 **Backend code home.** Recommend developing the new backends + tier router **in
