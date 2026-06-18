@@ -94,10 +94,23 @@ Rejected: compiling genohype-core to WASM to query raw Hail directly — require
 blocking-I/O layer to async-fetch, porting the bespoke index/codec stack to WASM, and owning the format;
 buys nothing over DuckDB-WASM here since we already export Parquet (see chat 102 for the full caveat).
 
-**Methodology:** not an axis-1 arm (no shared API). Benchmarked from a **headless browser (Playwright)**
-in a fixed GCP zone to control RTT, measuring `range_request_RTTs → wasm_decode_ms → payload_bytes`.
-Caveats that become findings: CORS (configure on our export bucket), RTT-bound latency (dependent Range
-reads serialize round-trips), one-time WASM module load (~MB). The TS dashboard hosts the WASM path.
+**RTT profile (the headline axis-3 metric):** `wasm-gcs-cached` = **1 RTT** (single blob GET);
+`wasm-gcs-duckdb` = **3–5 RTTs** (footer-size → footer/row-group stats → overlapping column chunks;
+column fetches parallelize but the footer→stats→data dependency bounds the floor).
+
+**Bucket prerequisites:** CORS on the export bucket must expose `Content-Range`, `Accept-Ranges`,
+`Content-Length`, `Content-Encoding` (else DuckDB-WASM can't assemble chunks) with
+`MaxAgeSeconds=86400` to cache the preflight OPTIONS. Parquet must be sorted by `(contig,pos)` with
+**~100k-row row groups** (large enough that footer stays small, small enough that a 10kb region doesn't
+drag huge column chunks) — a browser-tuned variant of the `duckdb`-arm export.
+
+**Methodology & framing:** not an axis-1 arm (no shared API). Benchmarked from a **headless browser
+(Playwright)** in the bucket's GCP zone (RTT-bound baseline), using the W3C Performance Resource Timing
+API to capture Range-read count + durations, `wasm_decode_ms`, one-time `WASM_init_ms`, and
+`transferSize`, written to the shared SQLite results DB flagged `tier='client-wasm'`. To avoid an
+apples-to-oranges trap, the dashboard charts axis 3 **only alongside axis 2** under **"End-to-End
+Client Latency,"** with the one-time WASM init cost shown separately from hot-query latency — making
+the "$0 server compute paid in network round-trips" tradeoff explicit.
 
 ## Database schemas & models
 
@@ -203,10 +216,15 @@ Phase 0; results feed the disk/$ -per-arm table.
 - **Phase 6 — Dashboard.** `frontend/src/pages/Benchmark.tsx` (new): box plots (latency dist), stacked
   bars (DB vs decode), concurrency-saturation curves, disk/$ table; SVG/PDF export. Bifurcated cache
   reporting (cacheable vs uncacheable).
-- **Phase 7 — Axis 3 (browser-direct).** Frontend `fetch()` of cache blobs from GCS (`wasm-gcs-cached`)
-  + DuckDB-WASM over Parquet on GCS (`wasm-gcs-duckdb`); CORS on the export bucket; a Playwright timing
-  harness (fixed GCP zone) capturing Range-read RTTs + WASM-decode + payload. *Context:* the Parquet
-  export from Phase 2, the workload defs from Phase 5.
+- **Phase 7 — Axis 3 (browser-direct).** `frontend/src/wasm/duckdb.ts` (new), `benchmark/playwright.ts`
+  (new), integrate into `benchmark/run.ts`. Frontend `fetch()` of cache blobs (`wasm-gcs-cached`) +
+  DuckDB-WASM over Parquet on GCS (`wasm-gcs-duckdb`); set bucket CORS; Playwright harness in the
+  bucket's zone extracting `performance.getEntriesByType('resource')` → shared SQLite (`tier='client-wasm'`).
+  *Context:* the Parquet export (Phase 2), the cache-build output shapes (Phase 4), the workload defs +
+  SQLite schema (Phase 5).
+
+**Execution order:** strictly sequential — Phase 0 (sizing) **must** complete before Phase 3 (Terraform),
+since the Postgres-JSONB / ES footprints determine whether they fit on NVMe and what VM shapes to provision.
 
 ## Decision pending
 **Backend code home.** Recommend developing the new backends + tier router **in
