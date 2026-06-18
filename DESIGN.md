@@ -53,6 +53,26 @@ region-based, not a callset/table split.
 | `tiered-cds` | CDS + splice bounds (~1.5% genome, ~15M variants) | Hail-GCS | ~50GB. Gene-views fall to cold; proves lowest-cost variant-lookup tier. |
 | `tiered-genebody` | gene bodies + introns + 10kb buffer (~45% genome, ~360M) | Hail-GCS | ~1TB. Gene-views stay hot; tests whether a half-size DB is worth the complexity. |
 
+### Materialized-cache arm (`gcs-cache`) — "the database is a cache of responses"
+
+No query engine. The browser hot set is *enumerable* (~20k protein-coding genes) and releases are
+infrequent, so we precompute the full gene-view API response for every gene once (offline, from GCS
+Hail via the pool) and serve gene-views as an O(1) lookup. **Coverage: genes only**; arbitrary
+regions, search, and variant-by-id fall through to GCS-cold (`hail-gcs`). This generalizes
+gnomad-browser's production `JSON_CACHE_LARGE_GENES` file cache (and axaou's derived top-tables) to
+all genes. Tests the hypothesis: *for gnomAD's gene-dominated pattern, does a materialized cache over
+GCS beat every database on cost-per-query at equal hot-path latency?*
+
+| Sub-variant | Store | Notes |
+|-------------|-------|-------|
+| `gcs-cache-mem` | gene blobs loaded into RAM at startup | fastest hot path; RAM sized to cache (~tens of GB) |
+| `gcs-cache-file` | gene blobs as objects on GCS / local-SSD | no RAM pressure, CDN-able; per-hit blob GET |
+| `gcs-cache-lazy` | moka warm-on-demand over Hail-GCS | first hit cold→GCS, rest warm (≈ current browser-lite behavior) |
+
+**Methodology nuance:** for all other arms the API cache is *bypassed* to isolate the datastore. For
+`gcs-cache` the cache **is** the system under test, so we measure *with* it: cold = cache-miss → GCS
+Hail; warm = cache-hit.
+
 ## Database schemas & models
 
 - **Elasticsearch:** loader reproduces the prod mapping exactly (`elasticsearch_export.py`,
@@ -137,6 +157,9 @@ Phase 0; results feed the disk/$ -per-arm table.
 - **Phase 1c — Interval tier router.** `tiered.rs` + `config.rs`. Load CDS-or-genebody intervals (per
   config) into `rust-lapper`; 100%-containment → fast, else → Hail-GCS.
   *Context:* `hail.rs`, `axaou-rust/.../variants/associations.rs`.
+- **Phase 1d — Materialized-cache backend.** `backend/src/backend/gcs_cache.rs` (new) + `config.rs`.
+  Wraps `hail-gcs`; gene-view lookups hit the precomputed cache (mem / file / lazy per config), all
+  other query types fall through to GCS-cold. *Context:* `hail.rs`, `main.rs` (moka), `config.rs`.
 - **Phase 2a — genohype ES loader.** `genohype/core/src/export/elasticsearch.rs` (new) + `cli.rs`. Port
   Hail→ES mapping, `_bulk` NDJSON streaming, `--shards`.
   *Context:* `elasticsearch_export.py`, `core/src/export/clickhouse.rs`, `gnomad-lr/src/clickhouse.rs`.
@@ -145,7 +168,9 @@ Phase 0; results feed the disk/$ -per-arm table.
 - **Phase 3 — Terraform.** `terraform/main.tf` + `variables.tf`: spot worker pool, on-demand DB VMs
   with local-SSD, Cloud Run API; `db_type` switch. *Context:* `gnomad-lr` lr-viewer `.tf`, `axaou/infra`.
 - **Phase 4 — Full-dataset ingest.** Spot workers → GCS intermediates → on-demand VMs hydrate
-  local-SSD. Record ingest time + disk footprint per arm.
+  local-SSD. Record ingest time + disk footprint per arm. **Includes the `gcs-cache` build:** a pool
+  job iterating all genes → materialize gene-view responses → write blobs to GCS (cache-build time +
+  total cache size are themselves results).
 - **Phase 5 — Workload runner.** `benchmark/run.ts` (or Rust): cold protocol (SSH/drop_caches), warm
   sweep, axis-2; collect split timing + payload + resource samples → SQLite.
   *Context:* `gnomad-lr/development/benchmark-haplotype.ts`, `axaou-rust/.../loadtest/db.rs`.
