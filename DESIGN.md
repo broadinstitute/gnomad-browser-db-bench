@@ -1,24 +1,31 @@
 # gnomad-bench — Design
 
 Benchmark Elasticsearch replacements for the gnomAD browser datastore, with publication-quality
-data and figures as the deliverable.
+data and figures as the deliverable. (Refined via design review — see
+`notebooks/genohype-eco/workspaces/genohype/plans/rolling/102-design-es-replacement-benchmark.md`.)
 
 ## Core principle: one API, many backends
 
 Every datastore answers the **same** Rust REST API so the datastore is the only variable. We reuse
-the `VariantBackend` trait already implemented in
-`gnomad-browser-lite/backend/src/backend/mod.rs` (methods: `get_gene`, `get_gene_by_symbol`,
-`search_genes`, `get_variants(chrom,start,end,force_fallback)`, `get_variant_detail`,
-`stream_variants`, `stream_variant_details`). Existing impls: `duckdb.rs`, `clickhouse.rs`,
-`hail.rs`, `tiered.rs`. We add `elasticsearch.rs`, `postgres.rs`, and a **region-aware** tier router.
+the `VariantBackend` trait in `gnomad-browser-lite/backend/src/backend/mod.rs` (methods: `get_gene`,
+`get_gene_by_symbol`, `search_genes`, `get_variants(chrom,start,end,force_fallback)`,
+`get_variant_detail`, `stream_variants`, `stream_variant_details`). Existing impls: `duckdb.rs`,
+`clickhouse.rs`, `hail.rs`, `tiered.rs`. We add `elasticsearch.rs`, `postgres.rs`, and a
+region-aware tier router.
 
-Backend selection is config-driven (`gnomad-browser-lite/backend/src/config.rs`,
-`BackendConfig` enum, TOML `[backend] type = "..."`). The `Tiered` variant composes two backends
-recursively — we extend it with coding/noncoding routing (see below).
+**Confounder controls (decided in review):**
+- **API cache bypass.** The shared API's 500MB `moka` cache (`gnomad-browser-lite/backend/src/main.rs`)
+  is bypassed during benchmarks via `?no_cache=true` injected by the runner. (Cache-on can be a
+  separate, explicitly-labeled dimension later.)
+- **Split timing.** The trait's methods must return per-layer stats so we separate `db_query_ms` from
+  `deserialization_ms` (else Rust's fast `serde_json` masks real DB latency). Recorded per request:
+  `api_route_ms → db_query_ms → deserialize_ms → serialize_ms → payload_bytes`.
+- **ES client parity.** Use `elasticsearch`-rs with a connection-pool size matched to prod's
+  `Bottleneck` concurrency (`graphql-api/src/elasticsearch.ts`), but **no** queue in the Rust client
+  for axis 1 — rely on axum concurrency limits so saturation behavior is comparable across arms.
 
-This isolates the datastore from the API language. A **separate axis 2** (later) compares the new
-Rust+datastore stack end-to-end against the live production Node+GraphQL+Elasticsearch stack
-(`browser-ecosystem/gnomad-browser`).
+A later **axis 2** compares the new Rust+datastore stack end-to-end against the live production
+Node+GraphQL+Elasticsearch stack (`browser-ecosystem/gnomad-browser`).
 
 ## Experiment matrix
 
@@ -26,116 +33,136 @@ Rust+datastore stack end-to-end against the live production Node+GraphQL+Elastic
 
 | Arm | Store | Notes |
 |-----|-------|-------|
-| `es` | Elasticsearch | **Baseline**, sized to match. Loaded via new genohype `export elasticsearch`. |
-| `clickhouse` | ClickHouse | Existing backend; loaded via genohype `export clickhouse`. |
-| `duckdb` | DuckDB over Parquet | Existing backend; embedded/in-process, "no server" arm. |
-| `postgres` | Postgres | New backend; range/GIN indexes on `(contig,pos)` / xpos. |
-| `hail-gcs` | Hail tables on GCS, queried directly | Existing `hail.rs`; **zero-ingest** ($0 storage), measures cold GCS-fetch + decode latency. |
+| `es` | Elasticsearch | **Baseline**. 1 shard per vCPU; strict `value.*` doc mapping to match prod. |
+| `clickhouse` | ClickHouse | Existing backend; genohype `export clickhouse`. |
+| `duckdb` | DuckDB over Parquet | Existing backend; embedded/in-process. |
+| `postgres` | Postgres | New backend; JSONB wide-table, composite B-tree `(contig,pos)`, list-partitioned by contig. |
+| `hail-gcs` | Hail tables on GCS, direct | Existing `hail.rs`; **zero-ingest** ($0 storage), measures cold GCS-fetch + decode. |
 
-### Tiered arm (the AoU-style hot/cold strategy — most novel result)
+### Tiered arms (hot/cold interval routing — the novel result)
 
-| Arm | Fast tier (coding/exome) | Cold tier (noncoding/genome) |
-|-----|--------------------------|------------------------------|
-| `tiered` | **Postgres** (coding variants only, ~exome scale) | **Hail-on-GCS** (full genome, fetched on demand) |
+Both route by interval containment using an in-memory `rust-lapper` tree loaded at startup from the
+gnomAD genes table (`DEFAULT_GENES_PATH` in `hail.rs`). A query 100% contained in a hot interval →
+fast tier; otherwise → cold tier for the **entire** region (no API-layer scatter/gather — reading the
+whole Hail block beats merging Postgres + Parquet streams). gnomAD v4 records are unified (each carries
+both `exome.freq` and `genome.freq` — see the COALESCE in `duckdb.rs`), so the split is purely
+region-based, not a callset/table split.
 
-Rationale: browser traffic is overwhelmingly gene/coding-centric; coding variants are a tiny
-fraction of the ~2B+ genome variants. A hot exome store + cold GCS genome could be dramatically
-cheaper at near-equal hot-path latency. The hypothesis under test: **does tiering beat a monolithic
-store on cost-per-query for real gnomAD-browser access patterns?**
+| Arm | Fast tier (Postgres) | Cold tier | Footprint (est., validated in Phase 0) |
+|-----|----------------------|-----------|----------------------------------------|
+| `tiered-cds` | CDS + splice bounds (~1.5% genome, ~15M variants) | Hail-GCS | ~50GB. Gene-views fall to cold; proves lowest-cost variant-lookup tier. |
+| `tiered-genebody` | gene bodies + introns + 10kb buffer (~45% genome, ~360M) | Hail-GCS | ~1TB. Gene-views stay hot; tests whether a half-size DB is worth the complexity. |
 
-**New work for tiering:** the existing `TieredBackend` routes by *result-presence* (fast empty →
-fallback). We need a **region-aware router**: parse the requested region → test overlap against CDS
-intervals → route coding regions to Postgres, noncoding to Hail-GCS. CDS/exon intervals are derived
-from the gnomAD genes table (`gs://gcp-public-data--gnomad/.../gnomad.genes.GRCh38.GENCODEv39.pext.ht`).
-axaou's two-tier (explicit `query_mode` + `storage_source` tracking in
-`axaou-rust/axaou-server/src/variants/associations.rs:206-430`) is the reference; the difference is
-our split is by genomic feature, not by p-value/significance.
+## Database schemas & models
+
+- **Elasticsearch:** loader reproduces the prod mapping exactly (`elasticsearch_export.py`,
+  `datasets_config.py`). Docs nest under `value.*`; `locus.position` mapped as **integer** (Lucene BKD
+  trees for range queries); shard count = VM vCPU count.
+- **Postgres:** single wide table `variants (contig TEXT, pos INT, variant_id TEXT, ref TEXT, alt TEXT,
+  data JSONB) PARTITION BY LIST (contig)`; composite B-tree `(contig,pos)` for region/gene, B-tree/Hash
+  on `variant_id` for point lookups. No GIN (the browser does no arbitrary JSON filtering).
 
 ## Data ingest (genohype — no Dataproc/Spark)
 
 genohype reads Hail tables directly from GCS with projection + index seeks
-(`genohype/core/src/hail_adapter.rs`) and already exports to ClickHouse / BigQuery / Parquet.
-A loader is a thin per-backend layer: **schema → DDL/mapping, batch rows → HTTP/COPY**, distributed
-across worker VMs by `genohype-pool`'s `TaskHandler` (as `gnomad-lr/src/pool.rs` does for ClickHouse).
+(`genohype/core/src/hail_adapter.rs`) and exports to ClickHouse / BigQuery / Parquet today. A loader is
+a thin per-backend layer: **schema → DDL/mapping, batch rows → HTTP/COPY**, distributed by
+`genohype-pool`'s `TaskHandler` (as `gnomad-lr/src/pool.rs` does for ClickHouse).
 
 - **ClickHouse / Parquet(DuckDB) / BigQuery:** already exist (`genohype/core/src/export/*`).
-- **Postgres:** new; follow the ClickHouse exporter pattern (Parquet → `COPY`, or batched INSERT).
-- **Elasticsearch:** new `genohype/core/src/export/elasticsearch.rs` + `export elasticsearch` CLI.
-  We do **not** reproduce the Hail→Dataproc→ES-connector pipeline. We:
-  1. Port only the ~100 lines of **type-mapping** rules from
-     `browser-ecosystem/gnomad-browser/data-pipeline/src/data_pipeline/helpers/elasticsearch_export.py`
-     (Hail type → ES type; index settings: `best_compression`, `refresh_interval:-1` during load,
-     shard count, `id_field=document_id`).
-  2. Generate the ES index mapping from the table schema (`EncodedType`), `PUT` the index.
-  3. Stream docs to the ES `_bulk` HTTP API in batches — the same shape as `ClickHouseInserter`
-     (`gnomad-lr/src/clickhouse.rs:44-143`); reuse ~90%.
-  Scope: ~1000 LOC total. Result: one ingest framework feeds every arm.
+- **Postgres (new):** `export postgres` — create the partitioned JSONB table, stream via `COPY`/`sqlx`.
+- **Elasticsearch (new):** `export elasticsearch` — port only the ~100 lines of Hail→ES type-mapping
+  from `data-pipeline/.../elasticsearch_export.py`, generate the index mapping, stream docs to `_bulk`
+  (same shape as `ClickHouseInserter`, `gnomad-lr/src/clickhouse.rs:44-143`; ~90% reused). No
+  Dataproc/Spark/connector JAR. `--shards` parameter.
 
-## Metrics & data collection
+**Ingest flow:** spot pool workers extract Hail → write intermediate Parquet/NDJSON to GCS; the
+on-demand DB VM bulk-loads from GCS to its local-SSD. Capture ingest wall-clock + on-disk footprint
+per arm (reuse the `IngestMetrics` pattern, `gnomad-lr/src/loader/mod.rs`).
 
-All arms share the Rust API, so the **per-layer breakdown is uniform** and recorded per request:
+## Benchmark methodology
 
-```
-api_route_ms → backend_query_ms → decode_ms → serialize_ms → payload_bytes
-```
+### Cold vs warm (no VM stop — preserves local-SSD)
+1. Isolate/stop the API instance.
+2. `sync; echo 3 > /proc/sys/vm/drop_caches` on the DB VM.
+3. Clear DB internals: ES `POST /_cache/clear`; ClickHouse `SYSTEM DROP MARK CACHE; SYSTEM DROP
+   UNCOMPRESSED CACHE`; Postgres `systemctl restart postgresql` (clears `shared_buffers`); GCS is
+   uncacheable.
+4. Fire **exactly one** request, record latency.
 
-(For `hail-gcs`, `backend_query_ms` cleanly captures GCS-fetch + Hail-decode — the cold-path cost.)
-
-- **Single-query (not under load):** cold (caches cleared / first-hit) vs warm (repeated), per query type.
-- **Under load:** concurrency sweep (1 / 10 / 50 / 100 / 250), reporting p50/p95/p99, throughput (qps),
-  error rate, and the saturation knee.
-- **Resource/cost:** CPU, RAM, disk IO sampled on each DB VM during runs (sysinfo, as genohype's
-  benchmark feature already does); plus **disk footprint** and **$/month VM cost** per arm.
-- **Ingest:** load wall-clock, index-build time, on-disk size (reuse `IngestMetrics` pattern from
-  `gnomad-lr/src/loader/mod.rs`).
-- **Storage:** results to SQLite (axaou loadtest DB pattern, `axaou-rust/.../src/loadtest/db.rs`) and/or
-  Parquet; the dashboard reads these.
+### Warm + concurrency sweep
+Concurrency 1 / 10 / 50 / 100 / 250. Discard first 10 requests (JIT/query-plan warmup). Report
+**median, p95, p99** (never mean). Capture per-layer timing + payload bytes + VM CPU/RAM/IO samples.
 
 ### Workload (weighted to prod access patterns)
+Mirrors prod ES query patterns (`graphql-api/src/queries/variant-datasets/gnomad-v4-variant-queries.ts`):
+variant-by-id (hot, term), region (range on `locus.position`), gene (term `gene_id` + exon ranges,
+incl. a large gene like *TTN*), gene/variant search, coverage. Inputs seeded from real gnomAD lists.
 
-Query types mirror the production ES query patterns
-(`gnomad-browser/graphql-api/src/queries/variant-datasets/gnomad-v4-variant-queries.ts`):
-variant-by-id (hot, term), region (range on `locus.position`), gene (term `gene_id` + range; include a
-large gene like *TTN*), gene/variant search, coverage. Inputs seeded from real gene/variant lists.
+### Axis 2 (live prod)
+Compare new Rust stacks vs the live Node+GraphQL+ES stack at **low** concurrency (N=1,3,5) from the
+**same GCP zone** as prod. Isolate server processing by subtracting transfer time
+(`latency − payload_bytes/bandwidth`). Honest caveat: this includes the Rust-vs-Node API-layer
+difference — axis 1 is the datastore-isolated comparison; axis 2 is the real-world end-to-end number.
 
-## Benchmark app (TypeScript + Visx)
+## Infrastructure (Terraform)
 
-Forked from `gnomad-browser-lite/frontend` (React 19 + Visx + D3 + styled-components). Views:
-latency-by-query-type (box plots per arm), latency-vs-concurrency curves, **stacked per-layer
-"where the time goes" bars**, throughput/saturation, resource-utilization timelines, and a
-disk/cost summary table. SVG/PDF export for publication figures.
+- **Project / network:** `gnomadev` / `gnomad-v4-dev` (per `gnomad-lr/genohype.toml`).
+- **Compute:** `n2-standard-16` / `n2-highmem-16`; **local-SSD (NVMe)** for DBs (avoid network-PD IOPS
+  throttling, which would bottleneck before the DB engine does).
+- **Spot/on-demand split:** *spot* for genohype pool workers (untimed extract/format); *on-demand* for
+  the DB instances that host the timed axis-1/axis-2 runs (zero preemption, no CPU-steal noise).
+- **Phase 0 first:** size on chr21+chr22 before committing to full-dataset VMs.
 
-## Infrastructure (Terraform, gnomadev, spot)
+## Sizing & cost
+Extrapolate full-genome size from the Phase-0 subset using **per-chromosome variant counts** (not
+base-pairs), accounting for compression: ClickHouse/DuckDB(Parquet, ZSTD) likely ~500GB for v4 genome;
+ES (`best_compression`=DEFLATE vs default LZ4) ~1.5–2TB; Postgres JSONB (TOAST) ~2TB+. All validated in
+Phase 0; results feed the disk/$ -per-arm table.
 
-One parametrized module spinning up an arm: a DB VM (or none, for `hail-gcs`) + the shared Rust API
-on Cloud Run, selected by `db_type`. References:
-`browser-ecosystem/gnomad-browser/.grove-worktrees/gnomad-lr/deploy/terraform/lr-viewer/`
-(ClickHouse VM + Cloud Run + VPC) and `axaou-rust/infra/` (clickhouse-vm, cloud-run, lb, MIG modules).
+## Execution phases (single-PR-sized agent chunks)
 
-- **Project / network:** `gnomadev` / `gnomad-v4-dev` (same as `gnomad-lr/genohype.toml`), spot VMs.
-- **Pool ingest:** `genohype-pool` on spot workers (see `genohype.toml`).
-- **Phase 0 first:** size on a 1–2 chromosome subset to derive VM type / disk per arm before
-  committing to full-dataset VMs.
+> **Open: where does new backend code live?** Gemini's paths target `gnomad-browser-lite/backend/...`.
+> Two options (see "Decision" at bottom): develop in `gnomad-browser-lite` (one codebase, benefits the
+> real browser) vs fork its backend into `gnomad-bench`. Paths below assume the chosen home.
 
-## Phases (each ends in a working build)
+- **Phase 0 — Sizing probe.** Load chr21+chr22 into all stores; extrapolate disk/RAM/VM-type from v4
+  per-chromosome variant counts.
+- **Phase 1a — Postgres backend.** `backend/src/backend/postgres.rs` (new) + `mod.rs` + `config.rs`.
+  Impl via `sqlx` against the partitioned JSONB table; capture split timing; honor `?no_cache=true`.
+  *Context:* `duckdb.rs`, `models/api.rs`.
+- **Phase 1b — ES backend.** `backend/src/backend/elasticsearch.rs` (new) + `mod.rs` + `config.rs`.
+  `elasticsearch`-rs, no queue, queries match prod DSL (`value.genome.freq.all`, …).
+  *Context:* `duckdb.rs`, `gnomad-v4-variant-queries.ts`, `elasticsearch.ts`.
+- **Phase 1c — Interval tier router.** `tiered.rs` + `config.rs`. Load CDS-or-genebody intervals (per
+  config) into `rust-lapper`; 100%-containment → fast, else → Hail-GCS.
+  *Context:* `hail.rs`, `axaou-rust/.../variants/associations.rs`.
+- **Phase 2a — genohype ES loader.** `genohype/core/src/export/elasticsearch.rs` (new) + `cli.rs`. Port
+  Hail→ES mapping, `_bulk` NDJSON streaming, `--shards`.
+  *Context:* `elasticsearch_export.py`, `core/src/export/clickhouse.rs`, `gnomad-lr/src/clickhouse.rs`.
+- **Phase 2b — genohype Postgres loader.** `genohype/core/src/export/postgres.rs` (new) + `cli.rs`.
+  Partitioned JSONB table, `COPY`/streaming inserts. *Context:* `core/src/export/clickhouse.rs`.
+- **Phase 3 — Terraform.** `terraform/main.tf` + `variables.tf`: spot worker pool, on-demand DB VMs
+  with local-SSD, Cloud Run API; `db_type` switch. *Context:* `gnomad-lr` lr-viewer `.tf`, `axaou/infra`.
+- **Phase 4 — Full-dataset ingest.** Spot workers → GCS intermediates → on-demand VMs hydrate
+  local-SSD. Record ingest time + disk footprint per arm.
+- **Phase 5 — Workload runner.** `benchmark/run.ts` (or Rust): cold protocol (SSH/drop_caches), warm
+  sweep, axis-2; collect split timing + payload + resource samples → SQLite.
+  *Context:* `gnomad-lr/development/benchmark-haplotype.ts`, `axaou-rust/.../loadtest/db.rs`.
+- **Phase 6 — Dashboard.** `frontend/src/pages/Benchmark.tsx` (new): box plots (latency dist), stacked
+  bars (DB vs decode), concurrency-saturation curves, disk/$ table; SVG/PDF export.
 
-0. **Sizing probe** — load 1–2 chromosomes into each store; extrapolate disk + RAM → pick VM types.
-1. **Shared API + new backends** — add `elasticsearch.rs`, `postgres.rs`, and the region-aware tier
-   router to the ported `VariantBackend` trait; verify all arms answer identical endpoints.
-2. **genohype ES + Postgres loaders** — `export elasticsearch` (+ Postgres), pool-distributed.
-3. **Terraform** — parametrized per-arm module (DB VM + Cloud Run API), `db_type` switch.
-4. **Full-dataset ingest** — via pool; capture ingest time + disk footprint per arm.
-5. **Workload runner** — cold/warm single-query + concurrency ramp + per-layer timing → results store.
-6. **Dashboard** — TS/Visx figures with publication export.
+## Decision pending
+**Backend code home.** Recommend developing the new backends + tier router **in
+`gnomad-browser-lite`** (they're generally useful to the real browser; avoids a diverging fork), with
+`gnomad-bench` hosting the workload runner, dashboard, terraform, workloads, and results — reusing
+browser-lite's API binary as the shared API. Alternative: hard-fork the backend into `gnomad-bench`.
 
 ## Key source references
-
-- Shared API trait + backends: `gnomad-browser-lite/backend/src/backend/{mod,tiered,hail,clickhouse,duckdb}.rs`, `config.rs`
-- Two-tier reference: `axaou-rust/axaou-server/src/variants/associations.rs`, `src/response.rs`
-- Load harness: `axaou-rust/axaou-server/src/loadtest/`
+- API trait + backends: `gnomad-browser-lite/backend/src/backend/{mod,tiered,hail,clickhouse,duckdb}.rs`, `config.rs`, `main.rs`, `models/api.rs`
+- Two-tier reference: `axaou-rust/axaou-server/src/variants/associations.rs`, `src/response.rs`, `src/loadtest/db.rs`
 - genohype export + Hail reader: `genohype/core/src/export/clickhouse.rs`, `core/src/hail_adapter.rs`
-- ES type-mapping to port: `gnomad-browser/data-pipeline/src/data_pipeline/helpers/elasticsearch_export.py`, `datasets_config.py`
-- Prod ES queries: `gnomad-browser/graphql-api/src/queries/variant-datasets/gnomad-v4-variant-queries.ts`, `src/elasticsearch.ts`
-- Pool ingest pattern: `gnomad-lr/src/{pool,orchestrate,clickhouse}.rs`, `genohype.toml`
+- ES mapping/queries to match: `gnomad-browser/data-pipeline/.../elasticsearch_export.py`, `datasets_config.py`, `graphql-api/src/queries/variant-datasets/gnomad-v4-variant-queries.ts`, `src/elasticsearch.ts`
+- Pool ingest: `gnomad-lr/src/{pool,orchestrate,clickhouse}.rs`, `genohype.toml`
 - Per-layer benchmark precedent: `gnomad-browser/.grove-worktrees/gnomad-lr/development/benchmark-haplotype.ts`
-- Terraform: `gnomad-browser/.grove-worktrees/gnomad-lr/deploy/terraform/lr-viewer/`, `axaou-rust/infra/`
+- Terraform: `gnomad-browser/.grove-worktrees/gnomad-lr/deploy/terraform/lr-viewer/{clickhouse-vm,cloud-run}.tf`, `axaou-rust/infra/`
