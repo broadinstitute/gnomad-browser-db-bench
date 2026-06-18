@@ -1,0 +1,18 @@
+# Distributed ingest pool config for gnomad-bench (genohype-pool).
+# Reuses the gnomadev project / gnomad-v4-dev network, spot VMs (see DESIGN.md).
+
+[defaults]
+project = "gnomadev"
+zone = "us-east1-b"
+network = "gnomad-v4-dev"
+subnet = "gnomad-v4-dev-main"
+service_account = "gnomad-lr-sa@gnomadev.iam.gserviceaccount.com"
+
+[pools.ingest]
+machine_type = "n1-standard-8"
+spot = true
+starting_workers = 0
+workers = 16
+with_coordinator = true
+worker_binary = "target/release/gnomad-bench-worker"
+pool_db_path = "gs://gnomad-bench-data/pool-ops/ops.db"
