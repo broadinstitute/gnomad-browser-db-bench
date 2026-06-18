@@ -112,6 +112,38 @@ apples-to-oranges trap, the dashboard charts axis 3 **only alongside axis 2** un
 Client Latency,"** with the one-time WASM init cost shown separately from hot-query latency — making
 the "$0 server compute paid in network round-trips" tradeoff explicit.
 
+## Experimental dimensions & run matrix
+
+Beyond the arm/axis choice, three dimensions are swept (not a full cartesian product — see DoE note):
+
+1. **Scale stage** `{subset, full}`. **Subset** = chr21+chr22: run the *entire* benchmark (all arms,
+   all axes) here first to validate the harness end-to-end, debug, and produce preliminary figures
+   cheaply. **Full** = complete gnomAD v4: the publication run, only for arms that pass subset
+   validation. (This is the "small-interval vs genome-wide" staging — it wraps everything, not just
+   Phase 0 sizing.)
+
+2. **Caching** `{off, on}`. Caching is a *studied variable*, not just a confounder. `off` = `?no_cache`
+   (datastore-isolated, the axis-1 default). `on` = API `moka` warm — quantifies the **marginal value
+   of a cache in front of each backend** (a cache helps a slow store far more than a fast one; this is
+   itself a result). The `gcs-cache` arm is the cache-as-database extreme of this axis.
+
+3. **Schema width** `{full, browser-minimal}`. The gnomAD v4 **exomes** sites HT is 17 top-level fields
+   but **~238 scalar leaves** (huge nested `vep`, `info`, `histograms`); prod ES stores ~all of it. A
+   `browser-minimal` projection stores only the ~20–30 leaves the browser API actually returns (locus,
+   alleles, display-population `freq`, top consequences, `rsid`, `filters`, key `in_silico_predictors`).
+   genohype already supports projection in the decoder, so both are cheap to produce. Hypothesis: width
+   barely affects query latency for **columnar** stores (ClickHouse/Parquet/DuckDB read only needed
+   columns) but strongly affects **document/row** stores (ES fetches/decompresses the whole `_source`;
+   Postgres-JSONB de-TOASTs the whole blob) — and dominates disk footprint + ingest time everywhere.
+   This directly tests the prod practice of "store the whole document in ES."
+
+**Design of experiments (keep it tractable):** full cartesian product (12 arms × 3 axes × 2 scale × 2
+cache × 2 width × cold/warm × 5 concurrencies) is too large. Instead: sweep **width** and **caching**
+at **subset** scale across all arms to find the interesting interactions; at **full** scale run the
+**browser-minimal + cache-off** configuration for the headline cross-arm comparison, plus targeted
+cache-on and full-width runs only where the subset showed they matter. Gemini's consolidated plan
+(`PLAN.md`) specifies exactly which cells are run.
+
 ## Database schemas & models
 
 - **Elasticsearch:** loader reproduces the prod mapping exactly (`elasticsearch_export.py`,
