@@ -49,7 +49,8 @@ locals {
     var.cloud_run_egress_ranges,
   )
 
-  api_image_name = split(":", var.api_image)[0]
+  # DB VM shapes for the selected scale profile (smoke | subset | full).
+  db_vms = var.db_profiles[var.scale_profile]
 }
 
 # ---------------------------------------------------------------------------
@@ -169,19 +170,26 @@ resource "google_compute_firewall" "iap_ssh" {
 }
 
 # ---------------------------------------------------------------------------
-# On-demand DB benchmark VMs (one per arm; shapes from docs/phase0-sizing.md §5)
+# On-demand DB benchmark VMs (one per arm; shapes from the selected scale profile).
+# Profile is part of the VM name so smoke/subset/full shapes are unambiguous and
+# switching profiles cleanly replaces the VMs (local-SSD is re-hydrated per stage).
 # ---------------------------------------------------------------------------
 
 resource "google_compute_instance" "db" {
-  for_each = var.db_vms
+  for_each = local.db_vms
 
-  name         = "gnomad-bench-db-${each.key}"
+  name         = "gnomad-bench-${var.scale_profile}-db-${each.key}"
   machine_type = each.value.machine_type
   zone         = var.zone
   project      = var.project
 
-  description               = each.value.description
+  description               = "gnomad-bench ${each.key} DB VM (${var.scale_profile} profile)"
   allow_stopping_for_update = true
+
+  labels = {
+    scale = var.scale_profile
+    arm   = each.key
+  }
 
   service_account {
     email  = google_service_account.bench.email
@@ -201,14 +209,15 @@ resource "google_compute_instance" "db" {
   boot_disk {
     initialize_params {
       image = "debian-cloud/debian-12"
-      size  = var.db_boot_disk_gb
+      size  = each.value.boot_disk_gb
       type  = "pd-balanced"
     }
     auto_delete = true
   }
 
   # Local-SSD scratch disks (375 GB NVMe each). Ephemeral by design: the cold-cache
-  # protocol never stops the VM, so on-demand keeps the loaded data safe.
+  # protocol never stops the VM, so on-demand keeps the loaded data safe. When
+  # local_ssd_count is 0 (smoke profile) there are none — DB data lives on the boot disk.
   dynamic "scratch_disk" {
     for_each = toset([for i in range(each.value.local_ssd_count) : tostring(i)])
     content {
@@ -356,6 +365,11 @@ resource "google_cloud_run_v2_service_iam_member" "api_public" {
 output "service_account_email" {
   description = "Service account used by Terraform-managed compute."
   value       = google_service_account.bench.email
+}
+
+output "scale_profile" {
+  description = "Active DB-VM sizing profile (smoke | subset | full)."
+  value       = var.scale_profile
 }
 
 output "db_vm_internal_ips" {

@@ -51,32 +51,75 @@ variable "cloud_run_egress_ranges" {
 }
 
 # ---------------------------------------------------------------------------
-# On-demand DB benchmark VMs (shapes from docs/phase0-sizing.md §5).
-# On-demand (NOT spot) so the timed axis-1/axis-2 runs see zero preemption and
-# no CPU-steal noise. local_ssd_count is in 375 GB NVMe units (n2 allows 0,1,2,4,8,16,24).
+# On-demand DB benchmark VMs, selected by scale profile.
+#
+# On-demand (NOT spot) so the timed axis-1/axis-2 runs see zero preemption and no
+# CPU-steal noise. Three profiles tier cost to intent (this is the DESIGN scale
+# staging, plus a tiny "smoke" tier below it):
+#
+#   smoke  — tiny e2 VMs, NO local-SSD; the minimal-width DBs run on the boot disk.
+#            Just big enough to prove ETL + query plumbing on a ~1 Mb region.
+#            (e2 doesn't support local-SSD, and 375 GB is overkill for a smoke run.)
+#   subset — medium n2 + 1×375 GB local-SSD. Sized for the chr21+chr22 subset
+#            (full-width ES/Postgres subset ≈ 50-65 GB — fits one local-SSD).
+#   full   — production shapes from docs/phase0-sizing.md §5 (multi-TB local-SSD).
+#
+# local_ssd_count is in 375 GB NVMe units (n2 allows 0,1,2,4,8,16,24; 0 = data on
+# the boot disk). Pick a profile with `scale_profile`; override `db_profiles` to tune.
 # ---------------------------------------------------------------------------
 
-variable "db_vms" {
-  description = "Per-arm on-demand DB VM shapes. Key = arm name (used in the VM name)."
-  type = map(object({
-    machine_type    = string
-    local_ssd_count = number
-    description     = string
-  }))
-  default = {
-    clickhouse = { machine_type = "n2-standard-16", local_ssd_count = 4, description = "ClickHouse — ZSTD columnar, ~500GB, RAM-light" }
-    duckdb     = { machine_type = "n2-standard-16", local_ssd_count = 4, description = "DuckDB over Parquet — ZSTD columnar" }
-    es         = { machine_type = "n2-highmem-16", local_ssd_count = 8, description = "Elasticsearch — 1.5-2TB Lucene index, big page cache" }
-    postgres   = { machine_type = "n2-highmem-16", local_ssd_count = 8, description = "Postgres JSONB+TOAST — 2TB+, shared_buffers" }
-    tiered     = { machine_type = "n2-highmem-16", local_ssd_count = 8, description = "Tiered fast-tier Postgres (cds/genebody) + Hail-GCS cold" }
-    gcs-cache  = { machine_type = "n2-highmem-16", local_ssd_count = 0, description = "Materialized gene-view cache — ~60GB blobs resident in RAM" }
+variable "scale_profile" {
+  description = "Which DB-VM sizing profile to provision: smoke | subset | full."
+  type        = string
+  default     = "subset"
+
+  validation {
+    condition     = contains(["smoke", "subset", "full"], var.scale_profile)
+    error_message = "scale_profile must be one of: smoke, subset, full (the built-in db_profiles keys)."
   }
 }
 
-variable "db_boot_disk_gb" {
-  description = "Boot disk size for DB VMs (data lives on local-SSD, hydrated in Phase 4)."
-  type        = number
-  default     = 100
+variable "db_profiles" {
+  description = <<-EOT
+    Per-profile, per-arm on-demand DB VM shapes. Outer key = profile
+    (smoke|subset|full); inner key = arm. `scale_profile` selects the profile.
+    local_ssd_count = 0 puts DB data on the (boot_disk_gb-sized) boot disk.
+  EOT
+  type = map(map(object({
+    machine_type    = string
+    local_ssd_count = number
+    boot_disk_gb    = number
+  })))
+
+  default = {
+    # Tiny — ETL/query smoke test on ~1 Mb. No local-SSD; DB data on the boot disk.
+    smoke = {
+      clickhouse = { machine_type = "e2-standard-4", local_ssd_count = 0, boot_disk_gb = 50 }
+      duckdb     = { machine_type = "e2-standard-4", local_ssd_count = 0, boot_disk_gb = 50 }
+      es         = { machine_type = "e2-standard-4", local_ssd_count = 0, boot_disk_gb = 50 }
+      postgres   = { machine_type = "e2-standard-4", local_ssd_count = 0, boot_disk_gb = 50 }
+      tiered     = { machine_type = "e2-standard-4", local_ssd_count = 0, boot_disk_gb = 50 }
+      gcs-cache  = { machine_type = "e2-standard-2", local_ssd_count = 0, boot_disk_gb = 50 }
+    }
+    # Medium — chr21+chr22 subset run. One 375 GB local-SSD is ample.
+    subset = {
+      clickhouse = { machine_type = "n2-standard-8", local_ssd_count = 1, boot_disk_gb = 100 }
+      duckdb     = { machine_type = "n2-standard-8", local_ssd_count = 1, boot_disk_gb = 100 }
+      es         = { machine_type = "n2-highmem-8", local_ssd_count = 1, boot_disk_gb = 100 }
+      postgres   = { machine_type = "n2-highmem-8", local_ssd_count = 1, boot_disk_gb = 100 }
+      tiered     = { machine_type = "n2-highmem-8", local_ssd_count = 1, boot_disk_gb = 100 }
+      gcs-cache  = { machine_type = "n2-highmem-8", local_ssd_count = 0, boot_disk_gb = 100 }
+    }
+    # Full — production scale (docs/phase0-sizing.md §5).
+    full = {
+      clickhouse = { machine_type = "n2-standard-16", local_ssd_count = 4, boot_disk_gb = 100 }
+      duckdb     = { machine_type = "n2-standard-16", local_ssd_count = 4, boot_disk_gb = 100 }
+      es         = { machine_type = "n2-highmem-16", local_ssd_count = 8, boot_disk_gb = 100 }
+      postgres   = { machine_type = "n2-highmem-16", local_ssd_count = 8, boot_disk_gb = 100 }
+      tiered     = { machine_type = "n2-highmem-16", local_ssd_count = 8, boot_disk_gb = 100 }
+      gcs-cache  = { machine_type = "n2-highmem-16", local_ssd_count = 0, boot_disk_gb = 100 }
+    }
+  }
 }
 
 variable "db_vm_public_ip" {
