@@ -41,6 +41,51 @@ GENES_HT="${GENES_HT:-gs://gcp-public-data--gnomad/resources/grch38/browser/gnom
 # Cache blob prefix (1d backend reads {gene_id}.json from here; axis-3 fetches it).
 CACHE_PREFIX="${CACHE_PREFIX:-gs://${EXPORT_BUCKET}/cache/variants}"
 
+# Results SQLite store — the SAME file the Phase 5 runner (benchmark/run.ts) writes
+# and the Phase 6 dashboard exporter reads (run.ts default: results/bench.sqlite).
+# The verify stage's footprint capture INSERTs arm_footprints rows here.
+RESULTS_DB="${RESULTS_DB:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/results/bench.sqlite}"
+RECORD_FOOTPRINT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/benchmark/record-footprint.ts"
+
+# Data mount we measure for disk_bytes (local-SSD per DESIGN sizing; '/' fallback).
+DATA_MOUNT="${DATA_MOUNT:-/mnt/disks/ssd}"
+
+# Per-arm VM shape for the active scale's db_profiles (infra/variables.tf). Function
+# (not assoc array) for bash 3.2 (macOS) portability. GCS-backed arms have no DB VM.
+arm_vm_type() {
+  local arm="$1"
+  case "$arm" in
+    gcs-cache-mem) case "$SCALE" in smoke) echo n2-highmem-4 ;; subset) echo n2-highmem-8 ;; full) echo n2-highmem-16 ;; esac ;;
+    hail-gcs|gcs-cache-file|gcs-cache-lazy|wasm-*) echo '— ($0 compute)' ;;
+    *) case "$SCALE" in smoke) echo n2-standard-4 ;; subset) echo n2-standard-8 ;; full) echo n2-standard-16 ;; esac ;;
+  esac
+}
+# RAM (bytes) of the VM shape — n2-standard = 4GB/vCPU, n2-highmem = 8GB/vCPU.
+arm_ram_bytes() {
+  case "$1" in
+    n2-standard-4)  echo 17179869184 ;;   # 16 GiB
+    n2-standard-8)  echo 34359738368 ;;   # 32 GiB
+    n2-standard-16) echo 68719476736 ;;   # 64 GiB
+    n2-highmem-4)   echo 34359738368 ;;   # 32 GiB
+    n2-highmem-8)   echo 68719476736 ;;   # 64 GiB
+    n2-highmem-16)  echo 137438953472 ;;  # 128 GiB
+    *) echo "" ;;                          # GCS-backed arm: no serving VM
+  esac
+}
+# Steady-state monthly $ ESTIMATE (on-demand us-east1 VM + local-SSD; rough — see
+# DESIGN cost table). GCS-backed arms are ~$0 compute (storage only, nominal).
+arm_monthly_cost_usd() {
+  case "$1" in
+    n2-standard-4)  echo 140 ;;
+    n2-standard-8)  echo 280 ;;
+    n2-standard-16) echo 540 ;;
+    n2-highmem-4)   echo 200 ;;
+    n2-highmem-8)   echo 360 ;;
+    n2-highmem-16)  echo 700 ;;
+    *) echo 12 ;;                           # GCS storage-only nominal
+  esac
+}
+
 # Shards for ES = vCPU count of the es DB VM for the active profile (DESIGN: one
 # Lucene shard per core); defaults match infra db_profiles. Function (not an assoc
 # array) for bash 3.2 (macOS) portability.
@@ -253,6 +298,98 @@ verify() {
 }
 
 # ---------------------------------------------------------------------------
+# Footprint capture — INSERT one arm_footprints row per arm into the shared
+# results SQLite (RESULTS_DB), feeding the Phase-6 dashboard's disk/$ table.
+#
+# Maps the verify-stage measurements to the schema.sql columns:
+#   disk_bytes        <- `df -B1 $DATA_MOUNT` "used" column on the DB VM
+#                        (df -h is human-readable; -B1 gives exact bytes to store)
+#   ram_bytes         <- arm_ram_bytes(vm_type)         (VM shape RAM)
+#   ingest_secs       <- $INGEST_SECS (wall time of the load steps, this run)
+#   n_variants        <- the reconciled loaded count this stage already computes
+#   cache_blob_count  <- `gsutil ls $CACHE_PREFIX/*.json | wc -l` (gcs-cache arms)
+#   vm_type           <- arm_vm_type(arm) for the active scale's db_profile
+#   monthly_cost_usd  <- arm_monthly_cost_usd(vm_type)  (ESTIMATE, is_estimate=0
+#                        as it's a measured-run row but cost itself is derived)
+#
+# SAFETY: only runs under --execute. In dry-run it prints the df/gsutil/SQL it
+# WOULD run (no SSH, no DB write). Sourcing/`bash -n` never reach here.
+# ---------------------------------------------------------------------------
+
+# fp_disk_bytes <arm> — used bytes on the DB VM's data mount (0 / empty on error).
+fp_disk_bytes() {
+  local arm="$1"
+  local vm="gnomad-bench-${SCALE}-db-${arm}"
+  # `df -B1 --output=used` prints a header + one number; tail to the number.
+  # Fall back to '/' if the SSD mount is absent. GCS arms have no VM → empty.
+  gcloud compute ssh "$vm" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap \
+    --command "df -B1 --output=used '$DATA_MOUNT' 2>/dev/null | tail -1 | tr -d '[:space:]' || df -B1 --output=used / | tail -1 | tr -d '[:space:]'" \
+    2>/dev/null || echo ""
+}
+
+# fp_arm_count <arm> — loaded variant row count for the arm (reconciliation aid).
+fp_arm_count() {
+  local arm="$1"
+  local vm="gnomad-bench-${SCALE}-db-${arm}"
+  case "$arm" in
+    postgres)   gcloud compute ssh "$vm" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap --command "psql -At -U bench -d bench -c 'SELECT count(*) FROM variants;'" 2>/dev/null || echo "" ;;
+    es)         gcloud compute ssh "$vm" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap --command "curl -s localhost:9200/gnomad_v4_variants/_count | sed -E 's/.*\"count\":([0-9]+).*/\\1/'" 2>/dev/null || echo "" ;;
+    clickhouse) gcloud compute ssh "$vm" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap --command "clickhouse-client -q 'SELECT count(*) FROM variants'" 2>/dev/null || echo "" ;;
+    *)          echo "" ;;
+  esac
+}
+
+record_footprints() {
+  banner "Step 5: footprint capture -> arm_footprints in $RESULTS_DB"
+
+  # Cache blob count (shared across arms; gcs-cache arms record it, others NULL).
+  local blob_count=""
+
+  for arm in postgres es clickhouse duckdb hail-gcs gcs-cache-mem; do
+    local vm_type ram_bytes cost disk n
+    vm_type="$(arm_vm_type "$arm")"
+    ram_bytes="$(arm_ram_bytes "$vm_type")"
+    cost="$(arm_monthly_cost_usd "$vm_type")"
+
+    case "$arm" in
+      gcs-cache-mem)
+        if [[ "$EXECUTE" -eq 1 && -z "$blob_count" ]]; then
+          blob_count="$(gsutil ls "${CACHE_PREFIX}/*.json" 2>/dev/null | wc -l | tr -d '[:space:]')"
+        fi
+        disk=""; n=""
+        ;;
+      hail-gcs|duckdb)
+        # GCS/object-storage arms: no local DB VM disk to measure here.
+        disk=""; n=""
+        ;;
+      *)
+        if [[ "$EXECUTE" -eq 1 ]]; then
+          disk="$(fp_disk_bytes "$arm")"
+          n="$(fp_arm_count "$arm")"
+        else
+          disk=""; n=""
+        fi
+        ;;
+    esac
+
+    if [[ "$EXECUTE" -eq 1 ]]; then
+      echo "+ record arm_footprints: arm=$arm vm=$vm_type disk=${disk:-null}B ram=${ram_bytes:-null}B ingest=${INGEST_SECS}s n=${n:-null} blobs=${blob_count:-null} cost=\$$cost"
+      "$RECORD_FOOTPRINT" \
+        --db "$RESULTS_DB" --arm "$arm" --scale "$SCALE" --width "$WIDTH" \
+        --is-estimate 0 \
+        --disk-bytes "${disk}" --ram-bytes "${ram_bytes}" \
+        --ingest-secs "${INGEST_SECS}" --n-variants "${n}" \
+        --cache-blob-count "${blob_count}" \
+        --vm-type "$vm_type" --monthly-cost-usd "$cost" \
+        --notes "phase4 ingest ${SCALE}/${WIDTH}; cost is an estimate"
+    else
+      echo "DRY-RUN: would measure df -B1 '$DATA_MOUNT' on gnomad-bench-${SCALE}-db-${arm} and gsutil ls '${CACHE_PREFIX}/*.json' | wc -l"
+      echo "DRY-RUN: $RECORD_FOOTPRINT --db $RESULTS_DB --arm $arm --scale $SCALE --width $WIDTH --is-estimate 0 --disk-bytes <df> --ram-bytes ${ram_bytes:-null} --ingest-secs <wall> --n-variants <count> --cache-blob-count <blobs> --vm-type $vm_type --monthly-cost-usd $cost --notes 'phase4 ingest ${SCALE}/${WIDTH}; cost is an estimate'"
+    fi
+  done
+}
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 echo "gnomad-bench ingest — scale=$SCALE width=$WIDTH execute=$EXECUTE"
@@ -261,10 +398,17 @@ echo "  variants_ht=$VARIANTS_HT"
 echo "  genes_ht=$GENES_HT"
 echo "  cache_prefix=$CACHE_PREFIX"
 
+# Wall-clock the load/cache stages so the footprint capture has ingest_secs.
+INGEST_START="$SECONDS"
 [[ "$SKIP_GENES"    -eq 1 ]] || load_genes
 [[ "$SKIP_VARIANTS" -eq 1 ]] || load_variants
 [[ "$SKIP_CACHE"    -eq 1 ]] || build_cache
-[[ "$SKIP_VERIFY"   -eq 1 ]] || verify
+INGEST_SECS="$(( SECONDS - INGEST_START ))"
+
+if [[ "$SKIP_VERIFY" -ne 1 ]]; then
+  verify
+  record_footprints
+fi
 
 banner "ingest ($SCALE) complete"
 if [[ "$EXECUTE" -ne 1 ]]; then
