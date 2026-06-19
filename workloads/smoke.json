@@ -1,0 +1,23 @@
+{
+  "scale": "smoke",
+  "description": "Smallest tier — a ~1 Mb chr21 slice (chr21:10,000,000-11,000,000), matching the terraform `smoke` scale_profile and scripts/ingest.sh `--scale smoke`. Sole purpose: validate ETL + query + API + runner end-to-end on tiny VMs before spending on subset/full.",
+  "seed_note": "Inputs below are representative placeholders for harness validation. The FINAL execution pass seeds gene_ids / variant_ids / regions from real gnomAD browser lists intersected with the smoke region (see docs/phase5-runner.md → Execution).",
+  "weights": { "gene-view": 0.6, "region-100kb": 0.2, "variant-by-id": 0.15, "search": 0.05 },
+  "queries": {
+    "gene-view": [
+      { "id": "ENSG00000142192", "label": "APP" }
+    ],
+    "region-100kb": [
+      { "region": "chr21-10400000-10500000" },
+      { "region": "chr21-10700000-10800000" }
+    ],
+    "variant-by-id": [
+      { "id": "21-10400123-G-A" },
+      { "id": "21-10450987-C-T" }
+    ],
+    "search": [
+      { "q": "APP" },
+      { "q": "21-104" }
+    ]
+  }
+}

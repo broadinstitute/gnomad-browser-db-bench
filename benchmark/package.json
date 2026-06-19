@@ -1,0 +1,19 @@
+{
+  "name": "gnomad-bench-runner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Phase 5 workload runner — drives the DoE sweep against the shared Rust API and persists results to SQLite.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "run": "node --experimental-strip-types --no-warnings run.ts",
+    "selftest": "node --experimental-strip-types --no-warnings selftest.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

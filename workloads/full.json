@@ -1,0 +1,25 @@
+{
+  "scale": "full",
+  "description": "Full tier — complete gnomAD v4. The publication run; only arms that pass subset validation are promoted here (DESIGN.md → Scale stage + DoE table).",
+  "seed_note": "Representative placeholders. The FINAL pass samples gene_ids / regions / variant_ids genome-wide from real gnomAD browser lists, weighted to production access patterns, and MUST include a large gene (TTN/ENSG00000155657) to exercise the tail.",
+  "weights": { "gene-view": 0.55, "region-100kb": 0.2, "variant-by-id": 0.15, "search": 0.1 },
+  "queries": {
+    "gene-view": [
+      { "id": "ENSG00000155657", "label": "TTN (chr2, very large)" },
+      { "id": "ENSG00000169174", "label": "PCSK9 (chr1)" },
+      { "id": "ENSG00000142192", "label": "APP (chr21)" }
+    ],
+    "region-100kb": [
+      { "region": "chr1-55000000-55100000" },
+      { "region": "chr2-178500000-178600000" }
+    ],
+    "variant-by-id": [
+      { "id": "1-55039447-G-A" },
+      { "id": "2-178525989-A-G" }
+    ],
+    "search": [
+      { "q": "PCSK9" },
+      { "q": "TTN" }
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "scale": "subset",
+  "description": "Subset tier — chr21 + chr22. The entire benchmark (all arms, all axes) runs here first to validate the harness end-to-end and produce preliminary figures before promoting passing arms to full (DESIGN.md → Scale stage).",
+  "seed_note": "Representative placeholders for harness validation. The FINAL pass seeds from real gnomAD gene/variant lists on chr21+chr22; include at least one large gene to stress the tail (DESIGN names TTN, which is chr2 — for the chr22 subset use a large local gene such as NF2/ENSG00000186575).",
+  "weights": { "gene-view": 0.55, "region-100kb": 0.2, "variant-by-id": 0.15, "search": 0.1 },
+  "queries": {
+    "gene-view": [
+      { "id": "ENSG00000142192", "label": "APP (chr21)" },
+      { "id": "ENSG00000142168", "label": "SOD1 (chr21)" },
+      { "id": "ENSG00000159216", "label": "RUNX1 (chr21)" },
+      { "id": "ENSG00000186575", "label": "NF2 (chr22, large)" },
+      { "id": "ENSG00000100053", "label": "CRYBB1 (chr22)" }
+    ],
+    "region-100kb": [
+      { "region": "chr21-25000000-25100000" },
+      { "region": "chr21-37000000-37100000" },
+      { "region": "chr22-23000000-23100000" },
+      { "region": "chr22-42000000-42500000", "label": "500kb stress" }
+    ],
+    "variant-by-id": [
+      { "id": "21-25891796-G-A" },
+      { "id": "22-23180504-C-T" },
+      { "id": "22-42126611-A-G" }
+    ],
+    "search": [
+      { "q": "RUNX1" },
+      { "q": "SOD1" },
+      { "q": "NF2" }
+    ]
+  }
+}
