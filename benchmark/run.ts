@@ -107,6 +107,13 @@ export interface RunnerOptions {
   /** Self-test only: hit this URL to simulate a cache clear instead of SSH. */
   coldResetUrl?: string;
   gitSha?: string;
+  /**
+   * Bearer token for a private (IAM-gated) Cloud Run API. When set, every
+   * request carries `Authorization: Bearer <token>`. Identity tokens expire
+   * (~1h) — for long full-scale suites refresh out-of-band; smoke/subset runs
+   * finish well inside the window. Resolve via `--auth-token` or `--auth-gcloud`.
+   */
+  authToken?: string;
 
   // --- axis 3 (browser-direct / client-wasm) ------------------------------
   /** Run the Phase-7 Playwright (client-wasm) step after axis 1/2. */
@@ -353,6 +360,14 @@ function withNoCache(path: string, cache: CacheMode): string {
   return path.includes('?') ? `${path}&no_cache=true` : `${path}?no_cache=true`;
 }
 
+/**
+ * Auth headers applied to every benchmark/calibration fetch. Set once in
+ * `runSuite` from `opts.authToken`; empty for the unauthenticated mock/local
+ * API. A module-level holder keeps `executeRequest`/`calibrateBandwidth`
+ * signatures unchanged (they're hot paths called from several call sites).
+ */
+let authHeaders: Record<string, string> = {};
+
 async function executeRequest(
   apiUrl: string,
   q: QueryInstance,
@@ -370,7 +385,7 @@ async function executeRequest(
   let payloadBytes: number | null = null;
   let cacheHeader: string | null = null;
   try {
-    const resp = await fetch(url, { method: 'GET' });
+    const resp = await fetch(url, { method: 'GET', headers: authHeaders });
     statusCode = resp.status;
     cacheHeader = resp.headers.get('x-cache');
     const timing = parseServerTiming(resp.headers.get('server-timing'));
@@ -487,7 +502,7 @@ async function calibrateBandwidth(probeUrl: string, samples = 3): Promise<number
   let best = 0;
   for (let i = 0; i < samples; i++) {
     const t0 = performance.now();
-    const resp = await fetch(probeUrl, { method: 'GET' });
+    const resp = await fetch(probeUrl, { method: 'GET', headers: authHeaders });
     const body = await resp.arrayBuffer();
     const ms = performance.now() - t0;
     if (ms > 0) best = Math.max(best, body.byteLength / ms);
@@ -757,6 +772,10 @@ export async function runSuite(opts: RunnerOptions): Promise<{ suiteId: string; 
   console.log(`arms=${opts.arms.join(',')} widths=${opts.widths.join(',')} caches=${opts.caches.join(',')}`);
   console.log(`concurrencies=${opts.concurrencies.join(',')} execute=${opts.execute} axis2=${opts.axis2}`);
 
+  // Apply the identity-token auth header (if any) to all fetches for this suite.
+  authHeaders = opts.authToken ? { Authorization: `Bearer ${opts.authToken}` } : {};
+  if (opts.authToken) console.log(`auth=bearer (token len=${opts.authToken.length})`);
+
   const wl = loadWorkload(opts.scale);
   const seq = buildSequence(wl, opts.warmupCount + opts.measureCount);
   const db = new ResultsDb(opts.dbPath);
@@ -886,6 +905,29 @@ function gitSha(): string | undefined {
   }
 }
 
+/**
+ * Resolve the Cloud Run identity token for a private API. Priority:
+ *   1. `--auth-token <tok>` (explicit; also accepts `$BENCH_AUTH_TOKEN`)
+ *   2. `--auth-gcloud` → `gcloud auth print-identity-token` (the same token the
+ *      manual `curl -H "Authorization: Bearer $(…)"` smoke check used)
+ * Returns undefined for an unauthenticated (local/mock) target.
+ */
+function resolveAuthToken(): string | undefined {
+  const explicit = arg('auth-token') ?? process.env.BENCH_AUTH_TOKEN;
+  if (explicit) return explicit.trim();
+  if (flag('auth-gcloud')) {
+    try {
+      return execSync('gcloud auth print-identity-token').toString().trim();
+    } catch (e) {
+      throw new Error(
+        `--auth-gcloud: \`gcloud auth print-identity-token\` failed (${e instanceof Error ? e.message : e}). ` +
+          'Run `gcloud auth login` or pass --auth-token explicitly.',
+      );
+    }
+  }
+  return undefined;
+}
+
 export function parseArgs(): RunnerOptions {
   const scale = (arg('scale', 'subset') as Scale);
   if (!['smoke', 'subset', 'full'].includes(scale)) {
@@ -920,6 +962,7 @@ export function parseArgs(): RunnerOptions {
     oracle: !flag('no-oracle'),
     coldResetUrl: arg('cold-reset-url'),
     gitSha: gitSha(),
+    authToken: resolveAuthToken(),
     axis3: flag('axis3'),
     axis3HarnessUrl: arg('axis3-harness-url'),
     axis3CacheBaseUrl: arg('axis3-cache-base-url'),
