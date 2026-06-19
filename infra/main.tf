@@ -322,12 +322,17 @@ resource "google_cloud_run_v2_service" "api" {
         value = "info"
       }
 
-      # The backend resolves its listen port from $PORT (falls back to 3000),
-      # so it must match container_port for Cloud Run to route traffic.
+      # genohype-core caches Hail index files under dirs::cache_dir() (=$XDG_CACHE_HOME
+      # or $HOME/.cache). Cloud Run's root FS is read-only except /tmp, so point the
+      # cache at /tmp (writable tmpfs) or Hail-GCS index seeks fail with EACCES.
       env {
-        name  = "PORT"
-        value = tostring(var.api_port)
+        name  = "XDG_CACHE_HOME"
+        value = "/tmp/cache"
       }
+
+      # Do NOT set a PORT env: Cloud Run reserves it and injects
+      # PORT=container_port automatically. The backend reads $PORT (else 3000),
+      # so configuring container_port (var.api_port) is sufficient.
 
       resources {
         limits = {
