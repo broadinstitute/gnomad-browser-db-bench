@@ -241,16 +241,14 @@ load_variants() {
 build_cache() {
   banner "Step 3: gcs-cache build -> $CACHE_PREFIX"
   local ivl; ivl="$(scale_interval_flags)"
-  local geneids_raw="/tmp/gnomad-bench-${SCALE}-gene-ids.raw.tsv"
-  local geneids="/tmp/gnomad-bench-${SCALE}-gene-ids.txt"
 
-  # Enumerate gene_ids on the active scale's region(s) from the genes HT, then drop
-  # the TSV header so cache-build's --gene-ids-file sees only gene_ids (one/line).
-  run genohype query "$GENES_HT" $ivl --fields gene_id --format tsv --output "$geneids_raw"
-  run bash -c "grep -v '^gene_id\$' '$geneids_raw' > '$geneids' || true"
-
-  # Materialize the blobs straight to the (gs://) cache prefix.
-  run genohype export cache-build "$GENES_HT" "$VARIANTS_HT" "$CACHE_PREFIX" --gene-ids-file "$geneids"
+  # Materialize one {gene_id}.json blob per IN-REGION gene straight to the (gs://)
+  # cache prefix. cache-build applies the scale interval as a post-decode
+  # gene-body-overlap filter — the genes HT is gene_id-keyed, so a Hail interval
+  # scan can't slice it (a prior `query --fields gene_id` enumeration silently
+  # returned ALL ~61k genes genome-wide). For full scale, scale_interval_flags is
+  # empty and cache-build builds every gene.
+  run genohype export cache-build "$GENES_HT" "$VARIANTS_HT" "$CACHE_PREFIX" $ivl
 }
 
 # ---------------------------------------------------------------------------
@@ -275,9 +273,12 @@ verify() {
     run_db "$arm" "df -h /mnt/disks/ssd 2>/dev/null || df -h /"
   done
 
-  # gcs-cache: blob count must equal gene count.
+  # gcs-cache: blob count should equal the loaded (in-region) genes count above
+  # (postgres `SELECT count(*) FROM genes` / es genes_grch38/_count). NB: a raw
+  # `genohype query "$GENES_HT" --fields gene_id --count` is NOT a valid expectation
+  # here — the genes HT is gene_id-keyed so --interval doesn't filter it (returns
+  # all ~61k genome-wide); use the loaded genes count as the reconciliation target.
   run bash -c "gsutil ls '${CACHE_PREFIX}/*.json' | wc -l"
-  run genohype query "$GENES_HT" $(scale_interval_flags) --fields gene_id --count
 }
 
 # ---------------------------------------------------------------------------
