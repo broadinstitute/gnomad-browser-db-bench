@@ -44,6 +44,46 @@ locals {
 
   # DB VM shapes for the selected scale profile (smoke | subset | full).
   db_vms = var.db_profiles[var.scale_profile]
+
+  # ---------------------------------------------------------------------------
+  # Per-arm DB-VM provisioning (metadata_startup_script).
+  #
+  # Each script = the shared common.sh header (logging, idempotency helpers, and
+  # the genohype-binary staging from the export bucket) concatenated with the
+  # arm-specific installer. Only the arms that actually run a local DB get a
+  # script; arms whose data lives in files/GCS (duckdb-Parquet built on the spot
+  # pool, tiered, gcs-cache) get "" → no startup script (bare Debian is enough,
+  # they only ever receive `df`/file ops over SSH). See infra/provision/*.sh.
+  #
+  # ARM (each VM's arm key) and EXPORT_BUCKET are injected as plain shell lines
+  # BEFORE common.sh runs, so common.sh's stage_genohype() pulls
+  # gs://<export_bucket>/bin/genohype to /usr/local/bin. common.sh is read with
+  # file() (not templatefile) so its literal bash ${VAR} expansions are preserved.
+  provision_common = file("${path.module}/provision/common.sh")
+
+  provision_scripts = {
+    postgres = join("\n", [
+      "#!/usr/bin/env bash",
+      "ARM=postgres",
+      "EXPORT_BUCKET=${var.export_bucket}",
+      local.provision_common,
+      file("${path.module}/provision/postgres.sh"),
+    ])
+    es = join("\n", [
+      "#!/usr/bin/env bash",
+      "ARM=es",
+      "EXPORT_BUCKET=${var.export_bucket}",
+      local.provision_common,
+      file("${path.module}/provision/elasticsearch.sh"),
+    ])
+    clickhouse = join("\n", [
+      "#!/usr/bin/env bash",
+      "ARM=clickhouse",
+      "EXPORT_BUCKET=${var.export_bucket}",
+      local.provision_common,
+      file("${path.module}/provision/clickhouse.sh"),
+    ])
+  }
 }
 
 # ---------------------------------------------------------------------------
@@ -221,6 +261,11 @@ resource "google_compute_instance" "db" {
   metadata = {
     enable-oslogin = "TRUE"
   }
+
+  # Per-arm DB software install + genohype-binary staging (idempotent; runs as
+  # root on every boot). Arms with no local DB (duckdb/tiered/gcs-cache) get ""
+  # → GCE installs no startup script. NOTE: changing this forces VM REPLACEMENT.
+  metadata_startup_script = lookup(local.provision_scripts, each.key, "")
 
   tags = ["gnomad-bench-db"]
 }
