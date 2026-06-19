@@ -17,7 +17,7 @@
  *     --db ../benchmark/results/bench.sqlite --out public/benchmark-data.json
  */
 import { DatabaseSync } from 'node:sqlite';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -226,6 +226,7 @@ if (isMain()) {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   const data = buildBenchmarkData(db, dbPath);
   db.close();
+  mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, JSON.stringify(data, null, 2));
   console.log(
     `exported ${data.runs.length} runs, ${data.latency.length} latency boxes, ` +
