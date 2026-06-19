@@ -185,26 +185,38 @@ run_db() {
 # order, and exits non-zero if ANY failed (preserves the `set -e` halt-on-error
 # contract). In dry-run the inner `run` just prints, so parallelism is harmless.
 # ---------------------------------------------------------------------------
-_PRUN_PIDS=(); _PRUN_LOGS=(); _PRUN_LABELS=()
-prun() {
-  local label="$1"; shift
+_PRUN_PIDS=(); _PRUN_LOGS=(); _PRUN_LABELS=(); _PRUN_OPT=()
+# prun <label> <cmd...>           — required job; its failure halts the stage.
+# prun_optional <label> <cmd...>  — best-effort job; failure is warned, not fatal
+#   (used for arms that can fail without invalidating the rest, e.g. clickhouse
+#   OOM on a small VM — postgres/es/duckdb still give a valid comparison).
+_prun_impl() {
+  local opt="$1" label="$2"; shift 2
   local log="/tmp/gnomad-bench-${SCALE}-${label}.$$.log"
   ( "$@" ) >"$log" 2>&1 &
-  _PRUN_PIDS+=("$!"); _PRUN_LOGS+=("$log"); _PRUN_LABELS+=("$label")
-  echo "  [parallel] started ${label} (pid $!)"
+  _PRUN_PIDS+=("$!"); _PRUN_LOGS+=("$log"); _PRUN_LABELS+=("$label"); _PRUN_OPT+=("$opt")
+  echo "  [parallel] started ${label} (pid $!${opt:+, best-effort})"
 }
+prun()          { _prun_impl ""  "$@"; }
+prun_optional() { _prun_impl "1" "$@"; }
 pwait() {
   local fail=0 i
+  declare -A _rc
   for i in "${!_PRUN_PIDS[@]}"; do
-    wait "${_PRUN_PIDS[$i]}" || fail=1
+    if wait "${_PRUN_PIDS[$i]}"; then _rc[$i]=0; else _rc[$i]=1; [[ -z "${_PRUN_OPT[$i]}" ]] && fail=1; fi
   done
   for i in "${!_PRUN_LOGS[@]}"; do
     echo "───────────────── ${_PRUN_LABELS[$i]} ─────────────────"
     cat "${_PRUN_LOGS[$i]}" 2>/dev/null; rm -f "${_PRUN_LOGS[$i]}"
+    if [[ "${_rc[$i]}" -ne 0 ]]; then
+      [[ -n "${_PRUN_OPT[$i]}" ]] \
+        && echo "  ⚠ WARN: best-effort step '${_PRUN_LABELS[$i]}' failed (continuing)" \
+        || echo "  ✗ required step '${_PRUN_LABELS[$i]}' failed"
+    fi
   done
-  _PRUN_PIDS=(); _PRUN_LOGS=(); _PRUN_LABELS=()
+  _PRUN_PIDS=(); _PRUN_LOGS=(); _PRUN_LABELS=(); _PRUN_OPT=()
   if [[ $fail -ne 0 ]]; then
-    echo "ERROR: a parallel step failed (see per-arm logs above)"; exit 1
+    echo "ERROR: a required parallel step failed (see per-arm logs above)"; exit 1
   fi
 }
 
@@ -251,14 +263,17 @@ load_variants() {
     "genohype export postgres '$VARIANTS_HT' postgres://bench@localhost/bench variants --width $WIDTH $ivl --recreate"
   prun var-es run_db es \
     "genohype export elasticsearch '$VARIANTS_HT' http://localhost:9200 gnomad_v4_variants --shards $(es_shards "$SCALE") --width $WIDTH $ivl --recreate --forcemerge"
-  prun var-clickhouse run_db clickhouse \
+  # clickhouse is best-effort: its exporter POSTs the whole Parquet in one INSERT,
+  # which OOMs the small smoke VM on the nested-array columns. postgres/es/duckdb
+  # still give a valid comparison; clickhouse needs a streaming insert or bigger VM.
+  prun_optional var-clickhouse run_db clickhouse \
     "genohype export clickhouse '$VARIANTS_HT' http://localhost:8123 variants $ivl"
 
-  # duckdb arm + axis-3 wasm-gcs-duckdb: browser-tuned Parquet (~100k-row groups,
-  # sorted by (contig,pos)) to the CORS export bucket. NB this one runs on the
+  # duckdb arm + axis-3 wasm-gcs-duckdb: Parquet to the CORS export bucket. NB
+  # `export parquet` has no --width (writes the full schema) and runs on the
   # operator host (GCS→here→GCS); for subset/full move it to the spot pool.
   prun var-parquet run genohype export parquet \
-    "$VARIANTS_HT" "gs://${EXPORT_BUCKET}/parquet/${SCALE}/variants.parquet" --width "$WIDTH" $ivl
+    "$VARIANTS_HT" "gs://${EXPORT_BUCKET}/parquet/${SCALE}/variants.parquet" $ivl
 
   pwait
 }
