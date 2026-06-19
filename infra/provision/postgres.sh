@@ -30,15 +30,12 @@ else
 fi
 
 # Loopback auth: `trust` for 127.0.0.1/::1 so `bench` (no password) connects over
-# TCP, matching postgres://bench@localhost/bench. Marker-guarded → idempotent.
+# TCP, matching postgres://bench@localhost/bench. pg_hba is FIRST-MATCH-WINS and the
+# Debian default ships `host all all 127.0.0.1/32 scram-sha-256` ahead of anything we
+# append — so the trust block MUST go at the TOP to win. Marker-guarded → idempotent.
 HBA="${PG_CONF}/pg_hba.conf"
 if ! grep -q "gnomad-bench-localhost-trust" "${HBA}"; then
-  cat >> "${HBA}" <<'EOF'
-
-# gnomad-bench-localhost-trust — passwordless loopback for the `bench` role.
-host    all    bench    127.0.0.1/32    trust
-host    all    bench    ::1/128         trust
-EOF
+  sed -i '1i # gnomad-bench-localhost-trust — passwordless loopback for the `bench` role (top-priority).\nhost all bench 127.0.0.1/32 trust\nhost all bench ::1/128 trust' "${HBA}"
 fi
 
 systemctl enable postgresql
