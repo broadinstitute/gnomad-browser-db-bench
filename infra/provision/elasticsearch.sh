@@ -32,6 +32,11 @@ if ! grep -q "gnomad-bench-managed" "${ES_YML}" 2>/dev/null; then
 # gnomad-bench-managed — single-node, security-disabled, localhost-only.
 cluster.name: gnomad-bench
 node.name: gnomad-bench-es
+# Keep the deb package's data/log dirs (created with elasticsearch:elasticsearch
+# ownership). Omitting these makes ES fall back to $ES_HOME/{data,logs}, which the
+# service user can't create → "Unable to create logs dir" (exit 78) on startup.
+path.data: /var/lib/elasticsearch
+path.logs: /var/log/elasticsearch
 network.host: 127.0.0.1
 http.port: 9200
 discovery.type: single-node
@@ -55,6 +60,15 @@ if [[ ! -f /etc/elasticsearch/jvm.options.d/gnomad-bench-heap.options ]]; then
 -Xmx${HEAP_MB}m
 EOF
 fi
+
+# The deb install auto-configures security and seeds the keystore with transport/
+# http SSL secure_passwords. With security disabled (above) but ssl.enabled unset,
+# ES refuses to boot ("[…ssl.enabled] is not set, but …secure_password configured").
+# Drop those stale SSL secure-settings so a security-disabled node boots cleanly.
+KS=/usr/share/elasticsearch/bin/elasticsearch-keystore
+for k in $(ES_PATH_CONF=/etc/elasticsearch "${KS}" list 2>/dev/null | grep -E "xpack\.security\..*ssl\..*secure_password"); do
+  ES_PATH_CONF=/etc/elasticsearch "${KS}" remove "${k}" || true
+done
 
 systemctl daemon-reload
 systemctl enable elasticsearch
