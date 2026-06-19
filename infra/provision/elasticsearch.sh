@@ -29,7 +29,7 @@ apt_install elasticsearch
 ES_YML="/etc/elasticsearch/elasticsearch.yml"
 if ! grep -q "gnomad-bench-managed" "${ES_YML}" 2>/dev/null; then
   cat > "${ES_YML}" <<'EOF'
-# gnomad-bench-managed — single-node, security-disabled, localhost-only.
+# gnomad-bench-managed — single-node, security-disabled, VPC-reachable.
 cluster.name: gnomad-bench
 node.name: gnomad-bench-es
 # Keep the deb package's data/log dirs (created with elasticsearch:elasticsearch
@@ -37,7 +37,11 @@ node.name: gnomad-bench-es
 # service user can't create → "Unable to create logs dir" (exit 78) on startup.
 path.data: /var/lib/elasticsearch
 path.logs: /var/log/elasticsearch
-network.host: 127.0.0.1
+# Bind to all interfaces so the shared Rust API on Cloud Run can reach this VM over
+# the bench VPC (the API connects to 10.190.0.x:9200; it does NOT run on the VM).
+# `discovery.type: single-node` bypasses ES production bootstrap checks, so binding
+# off-loopback is safe; the INTERNAL-ONLY firewall is the actual access control.
+network.host: 0.0.0.0
 http.port: 9200
 discovery.type: single-node
 xpack.security.enabled: false

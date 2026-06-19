@@ -1,0 +1,5 @@
+# gnomad-bench arm: es (the prod baseline). Index names match the loader defaults
+# (gnomad_v4_variants / genes_grch38), so no overrides needed.
+[backend]
+type = "elasticsearch"
+url = "http://10.190.0.8:9200"

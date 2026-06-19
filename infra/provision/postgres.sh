@@ -21,21 +21,24 @@ if [[ -z "${PG_CONF}" ]]; then
 fi
 echo "postgres cluster config: ${PG_CONF}"
 
-# Bind to localhost only (defence-in-depth on top of the INTERNAL-ONLY firewall).
+# Bind to ALL interfaces so the shared Rust API on Cloud Run can reach this VM over
+# the bench VPC (the API does NOT run on the VM — it connects to 10.190.0.x:5432).
+# The INTERNAL-ONLY firewall (subnet-scoped) is the actual access control.
 # Idempotent: rewrite the directive in place, append if absent.
 if grep -qE "^#?listen_addresses" "${PG_CONF}/postgresql.conf"; then
-  sed -ri "s/^#?listen_addresses.*/listen_addresses = 'localhost'/" "${PG_CONF}/postgresql.conf"
+  sed -ri "s/^#?listen_addresses.*/listen_addresses = '*'/" "${PG_CONF}/postgresql.conf"
 else
-  echo "listen_addresses = 'localhost'" >> "${PG_CONF}/postgresql.conf"
+  echo "listen_addresses = '*'" >> "${PG_CONF}/postgresql.conf"
 fi
 
-# Loopback auth: `trust` for 127.0.0.1/::1 so `bench` (no password) connects over
-# TCP, matching postgres://bench@localhost/bench. pg_hba is FIRST-MATCH-WINS and the
-# Debian default ships `host all all 127.0.0.1/32 scram-sha-256` ahead of anything we
-# append — so the trust block MUST go at the TOP to win. Marker-guarded → idempotent.
+# Auth: `trust` for the `bench` role (no password), matching postgres://bench@…/bench
+# from both the on-VM ingest (127.0.0.1) and the Cloud Run API (VPC subnet
+# 10.190.0.0/20). pg_hba is FIRST-MATCH-WINS and the Debian default ships
+# `host all all 127.0.0.1/32 scram-sha-256` ahead of anything we append — so the trust
+# block MUST go at the TOP to win. Marker-guarded → idempotent.
 HBA="${PG_CONF}/pg_hba.conf"
-if ! grep -q "gnomad-bench-localhost-trust" "${HBA}"; then
-  sed -i '1i # gnomad-bench-localhost-trust — passwordless loopback for the `bench` role (top-priority).\nhost all bench 127.0.0.1/32 trust\nhost all bench ::1/128 trust' "${HBA}"
+if ! grep -q "gnomad-bench-bench-trust" "${HBA}"; then
+  sed -i '1i # gnomad-bench-bench-trust — passwordless `bench` role from loopback + bench VPC subnet (top-priority).\nhost all bench 127.0.0.1/32 trust\nhost all bench ::1/128 trust\nhost all bench 10.190.0.0/20 trust' "${HBA}"
 fi
 
 systemctl enable postgresql

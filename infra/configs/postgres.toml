@@ -1,0 +1,7 @@
+# gnomad-bench arm: postgres. Served by the shared Rust API (gnomad-browser-lite
+# backend) on Cloud Run, reaching the postgres DB VM over the bench VPC.
+# Mounted into the Cloud Run container from gs://gnomad-bench-export/config/ and
+# selected with `backend --config /mnt/cfg/postgres.toml`.
+[backend]
+type = "postgres"
+database_url = "postgres://bench@10.190.0.10:5432/bench"
