@@ -6,8 +6,9 @@
 # never via Terraform. Override with a (gitignored) terraform.tfvars when applying.
 
 # ---------------------------------------------------------------------------
-# Project / location / network (project gnomadev, network gnomad-v4-dev — per
-# DESIGN.md "Infrastructure" and gnomad-lr/genohype.toml).
+# Project / location / network. Lives in the gnomadev project, but gnomad-bench
+# manages its OWN VPC/subnet/NAT (see network.tf) rather than borrowing the shared
+# gnomad-v4-dev network — Scope A decoupling from gnomad-lr.
 # ---------------------------------------------------------------------------
 
 variable "project" {
@@ -29,25 +30,37 @@ variable "zone" {
 }
 
 variable "network_name" {
-  description = "Existing VPC network (data source, not managed here)."
+  description = "Name of the gnomad-bench-managed VPC network (created in network.tf)."
   type        = string
-  default     = "gnomad-v4-dev"
+  default     = "gnomad-bench-vpc"
 }
 
 variable "subnet_name" {
-  description = "Existing subnetwork in var.region (data source, not managed here)."
+  description = "Name of the gnomad-bench-managed subnetwork in var.region (created in network.tf)."
   type        = string
-  default     = "gnomad-v4-dev-main"
+  default     = "gnomad-bench-subnet"
+}
+
+variable "subnet_cidr" {
+  description = <<-EOT
+    Primary CIDR for the gnomad-bench subnet. This is the DB firewall's internal
+    source range and the pool Cloud Run direct-VPC egress draws from it. Any
+    private range works (it's an isolated custom-mode VPC); pick one that doesn't
+    overlap anything you intend to VPC-peer with later.
+  EOT
+  type        = string
+  default     = "10.190.0.0/20"
 }
 
 variable "cloud_run_egress_ranges" {
   description = <<-EOT
-    Internal CIDR(s) used by Cloud Run direct-VPC egress to reach the DB VMs.
-    Combined with the subnet CIDR to form the INTERNAL-ONLY DB firewall source set.
-    192.168.0.0/20 mirrors the gnomad-lr lr-viewer firewall.
+    EXTRA internal CIDR(s) to add to the INTERNAL-ONLY DB firewall source set, on
+    top of the gnomad-bench subnet CIDR (var.subnet_cidr). With our own VPC and
+    Cloud Run direct-VPC egress allocating from that subnet, the subnet range
+    already covers Cloud Run, so this defaults to empty.
   EOT
   type        = list(string)
-  default     = ["192.168.0.0/20"]
+  default     = []
 }
 
 # ---------------------------------------------------------------------------

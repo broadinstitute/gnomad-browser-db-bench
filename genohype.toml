@@ -1,12 +1,16 @@
 # Distributed ingest pool config for gnomad-bench (genohype-pool).
-# Reuses the gnomadev project / gnomad-v4-dev network, spot VMs (see DESIGN.md).
+# Self-contained: gnomad-bench's own VPC + service account (see infra/*.tf), spot
+# VMs in the gnomadev project. The Phase-4 cache build does NOT use this pool — it
+# runs the `genohype export cache-build` CLI directly (scripts/ingest.sh step 3).
+# This pool is reserved for future parallel ingest; worker_binary would point at a
+# genohype-owned pool worker if/when one is added.
 
 [defaults]
 project = "gnomadev"
-zone = "us-east1-b"
-network = "gnomad-v4-dev"
-subnet = "gnomad-v4-dev-main"
-service_account = "gnomad-lr-sa@gnomadev.iam.gserviceaccount.com"
+zone = "us-east1-c"
+network = "gnomad-bench-vpc"
+subnet = "gnomad-bench-subnet"
+service_account = "gnomad-bench-sa@gnomadev.iam.gserviceaccount.com"
 
 [pools.ingest]
 machine_type = "n1-standard-8"

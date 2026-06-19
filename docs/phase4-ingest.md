@@ -1,14 +1,14 @@
 # Phase 4 — Full-dataset ingest & cache build
 
 This phase hydrates every benchmark arm's datastore and materializes the
-`gcs-cache` gene-view blobs. It is built across three repos:
+`gcs-cache` gene-view blobs. It spans this repo plus the shared toolkit:
 
 | Piece | Location |
 |-------|----------|
 | Orchestrator | `gnomad-bench/scripts/ingest.sh` |
 | Cache builder (blob producer) | `genohype/core/src/export/cache_builder.rs` |
+| Cache-build CLI (invoked by the orchestrator) | `genohype export cache-build` (`genohype/cli/src/commands/export/cache_build.rs`) |
 | Genes-table loaders | `genohype/core/src/export/{postgres,elasticsearch}.rs` + CLI `genes-postgres` / `genes-elasticsearch` |
-| Cache-build pool task | `gnomad-lr/src/pool.rs` (`build_cache` action) |
 | Cache backend (blob consumer) | `gnomad-browser-lite/backend/src/backend/gcs_cache.rs` |
 
 ## Pinned cross-phase contracts
@@ -46,23 +46,22 @@ run, so they are pinned by code + tests now:
 - `cargo test --bin backend gcs_cache` — blob contract + cache routing.
 - `cargo build -p genohype-cli --features "postgres elasticsearch"` — `cache-build`,
   `genes-postgres`, `genes-elasticsearch` subcommands wired.
-- `cargo build` in `gnomad-lr` — `build_cache` pool action wired.
 - `bash -n scripts/ingest.sh` + `./scripts/ingest.sh --scale smoke` (dry-run).
 
 ## Execution (final pass)
 
 Deferred to the single end-to-end pass after all phases are built. Requires real
-GCP infra and real gnomAD data; not run during the build. Worker note: the spot
-pool worker binary must dispatch the `build_cache` action — it is implemented in
-gnomad-lr's `LrTaskHandler`, so the ingest pool image must be built from
-gnomad-lr (or a bench worker reusing that handler); reconcile `genohype.toml`'s
-`worker_binary` accordingly.
+GCP infra and real gnomAD data; not run during the build. The cache build invokes
+the `genohype export cache-build` CLI directly (step 3), so there is no separate
+pool-worker image to build and no gnomad-lr dependency — only the shared genohype
+toolkit. (For full-scale ~20k-gene parallelism, shard `--gene-ids-file` across
+several invocations/VMs, or add a `build_cache` worker to genohype.)
 
 Staged smoke → subset → full. Each stage:
 
 ```bash
 cd infra && terraform apply -var scale_profile=<smoke|subset|full>
-# (build + push the API image and the pool worker image first)
+# (build + push the API image first)
 ./scripts/ingest.sh --scale <smoke|subset|full> --execute        # add --i-understand-full-cost for full
 ```
 
@@ -73,8 +72,8 @@ What `--execute` actually does, per stage:
 2. **variants load** — `genohype export {postgres,elasticsearch,clickhouse}` on each
    DB VM + `export parquet` (browser-tuned: ~100k-row groups, sorted `(contig,pos)`)
    to the CORS export bucket for the duckdb / wasm-gcs-duckdb arms.
-3. **cache build** — enumerate gene_ids for the scale, chunk them, submit a
-   `build_cache` pool job; the spot workers write `{gene_id}.json` to
+3. **cache build** — enumerate gene_ids for the scale and run `genohype export
+   cache-build … --gene-ids-file`, writing one `{gene_id}.json` blob per gene to
    `gs://<export>/cache/variants/`.
 4. **verify** — see acceptance checks below.
 

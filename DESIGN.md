@@ -57,7 +57,7 @@ region-based, not a callset/table split.
 
 No query engine. The browser hot set is *enumerable* (~20k protein-coding genes) and releases are
 infrequent, so we precompute the full gene-view API response for every gene once (offline, from GCS
-Hail via the pool) and serve gene-views as an O(1) lookup. **Coverage: genes only**; arbitrary
+Hail via `genohype export cache-build`) and serve gene-views as an O(1) lookup. **Coverage: genes only**; arbitrary
 regions, search, and variant-by-id fall through to GCS-cold (`hail-gcs`). This generalizes
 gnomad-browser's production `JSON_CACHE_LARGE_GENES` file cache (and axaou's derived top-tables) to
 all genes. Tests the hypothesis: *for gnomAD's gene-dominated pattern, does a materialized cache over
@@ -198,7 +198,9 @@ difference — axis 1 is the datastore-isolated comparison; axis 2 is the real-w
 
 ## Infrastructure (Terraform)
 
-- **Project / network:** `gnomadev` / `gnomad-v4-dev` (per `gnomad-lr/genohype.toml`).
+- **Project / network:** project `gnomadev`, but gnomad-bench manages its **own** VPC + subnet
+  (`gnomad-bench-vpc` / `gnomad-bench-subnet`, with Cloud NAT for egress) in `infra/network.tf` —
+  self-contained, not borrowing the shared `gnomad-v4-dev` network.
 - **Compute:** `n2-standard-16` / `n2-highmem-16`; **local-SSD (NVMe)** for DBs (avoid network-PD IOPS
   throttling, which would bottleneck before the DB engine does).
 - **Spot/on-demand split:** *spot* for genohype pool workers (untimed extract/format); *on-demand* for
@@ -239,9 +241,9 @@ Phase 0; results feed the disk/$ -per-arm table.
 - **Phase 3 — Terraform.** `terraform/main.tf` + `variables.tf`: spot worker pool, on-demand DB VMs
   with local-SSD, Cloud Run API; `db_type` switch. *Context:* `gnomad-lr` lr-viewer `.tf`, `axaou/infra`.
 - **Phase 4 — Full-dataset ingest.** Spot workers → GCS intermediates → on-demand VMs hydrate
-  local-SSD. Record ingest time + disk footprint per arm. **Includes the `gcs-cache` build:** a pool
-  job iterating all genes → materialize gene-view responses → write blobs to GCS (cache-build time +
-  total cache size are themselves results).
+  local-SSD. Record ingest time + disk footprint per arm. **Includes the `gcs-cache` build:** the
+  `genohype export cache-build` CLI iterates all genes → materializes gene-view responses → writes
+  blobs to GCS (cache-build time + total cache size are themselves results). No gnomad-lr dependency.
 - **Phase 5 — Workload runner.** `benchmark/run.ts` (or Rust): cold protocol (SSH/drop_caches), warm
   sweep, axis-2; collect split timing + payload + resource samples → SQLite.
   *Context:* `gnomad-lr/development/benchmark-haplotype.ts`, `axaou-rust/.../loadtest/db.rs`.

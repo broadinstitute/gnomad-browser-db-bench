@@ -31,21 +31,14 @@ provider "google" {
   zone    = var.zone
 }
 
-# --- Existing network (data sources — not managed here) ---
-data "google_compute_network" "vpc" {
-  name = var.network_name
-}
-
-data "google_compute_subnetwork" "subnet" {
-  name   = var.subnet_name
-  region = var.region
-}
+# --- Network is managed by gnomad-bench (see network.tf) ---
 
 locals {
-  # INTERNAL-ONLY source set for the DB firewall: the subnet CIDR (VM↔VM and SSH
-  # bastion) plus the Cloud Run direct-VPC-egress range. No public ranges.
+  # INTERNAL-ONLY source set for the DB firewall: this VPC's subnet CIDR (covers
+  # VM↔VM, the IAP SSH bastion, and Cloud Run direct-VPC egress, which allocates
+  # from the subnet's primary range) plus any extra ranges. No public ranges.
   db_internal_source_ranges = concat(
-    [data.google_compute_subnetwork.subnet.ip_cidr_range],
+    [google_compute_subnetwork.bench.ip_cidr_range],
     var.cloud_run_egress_ranges,
   )
 
@@ -140,7 +133,7 @@ resource "google_storage_bucket_iam_member" "export_public" {
 # Postgres 5432, ClickHouse 8123/9000, Elasticsearch 9200/9300.
 resource "google_compute_firewall" "db_internal" {
   name      = "gnomad-bench-db-internal"
-  network   = data.google_compute_network.vpc.name
+  network   = google_compute_network.bench.name
   project   = var.project
   direction = "INGRESS"
 
@@ -156,7 +149,7 @@ resource "google_compute_firewall" "db_internal" {
 # SSH only via IAP TCP forwarding (Google's 35.235.240.0/20 range) — no public SSH.
 resource "google_compute_firewall" "iap_ssh" {
   name      = "gnomad-bench-iap-ssh"
-  network   = data.google_compute_network.vpc.name
+  network   = google_compute_network.bench.name
   project   = var.project
   direction = "INGRESS"
 
@@ -197,8 +190,8 @@ resource "google_compute_instance" "db" {
   }
 
   network_interface {
-    network    = data.google_compute_network.vpc.self_link
-    subnetwork = data.google_compute_subnetwork.subnet.self_link
+    network    = google_compute_network.bench.self_link
+    subnetwork = google_compute_subnetwork.bench.self_link
 
     dynamic "access_config" {
       for_each = var.db_vm_public_ip ? [1] : []
@@ -260,8 +253,8 @@ resource "google_compute_instance_template" "ingest" {
   }
 
   network_interface {
-    network    = data.google_compute_network.vpc.self_link
-    subnetwork = data.google_compute_subnetwork.subnet.self_link
+    network    = google_compute_network.bench.self_link
+    subnetwork = google_compute_subnetwork.bench.self_link
     access_config {} # ephemeral IP for GCS/apt egress (untimed workers, no DB ports open)
   }
 
@@ -309,8 +302,8 @@ resource "google_cloud_run_v2_service" "api" {
 
     vpc_access {
       network_interfaces {
-        network    = data.google_compute_network.vpc.name
-        subnetwork = data.google_compute_subnetwork.subnet.name
+        network    = google_compute_network.bench.name
+        subnetwork = google_compute_subnetwork.bench.name
       }
       egress = "PRIVATE_RANGES_ONLY"
     }

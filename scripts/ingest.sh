@@ -96,9 +96,6 @@ es_shards() {
     full) echo 16 ;;
   esac
 }
-# How many genes per cache-build pool task (chunk size).
-CACHE_CHUNK="${CACHE_CHUNK:-500}"
-
 # ---------------------------------------------------------------------------
 # Arg parsing
 # ---------------------------------------------------------------------------
@@ -233,41 +230,27 @@ load_variants() {
 }
 
 # ---------------------------------------------------------------------------
-# Step 3 — gcs-cache build: enumerate genes for the active scale, chunk them, and
-# submit a `build_cache` pool job. The worker (gnomad-lr LrTaskHandler) writes one
-# {gene_id}.json GeneVariantsResponse blob per gene to $CACHE_PREFIX.
+# Step 3 — gcs-cache build: enumerate the active scale's genes and materialize one
+# {gene_id}.json GeneVariantsResponse blob per gene under $CACHE_PREFIX via the
+# genohype CLI (`genohype export cache-build`; logic = genohype_core::export::
+# build_cache, the single source of truth for the blob contract). Runs serially on
+# the operator host — no distributed pool, no external task handler, no gnomad-lr.
+# For full-scale (~20k genes) parallelism, shard --gene-ids-file across several
+# invocations / VMs, or add a build_cache worker to genohype itself.
 # ---------------------------------------------------------------------------
 build_cache() {
   banner "Step 3: gcs-cache build -> $CACHE_PREFIX"
   local ivl; ivl="$(scale_interval_flags)"
+  local geneids_raw="/tmp/gnomad-bench-${SCALE}-gene-ids.raw.tsv"
   local geneids="/tmp/gnomad-bench-${SCALE}-gene-ids.txt"
-  local manifest="/tmp/gnomad-bench-${SCALE}-cache-manifest.json"
 
-  # Enumerate gene_ids on the active scale's region(s) from the genes HT.
-  run genohype query "$GENES_HT" $ivl --fields gene_id --format tsv --output "$geneids"
+  # Enumerate gene_ids on the active scale's region(s) from the genes HT, then drop
+  # the TSV header so cache-build's --gene-ids-file sees only gene_ids (one/line).
+  run genohype query "$GENES_HT" $ivl --fields gene_id --format tsv --output "$geneids_raw"
+  run bash -c "grep -v '^gene_id\$' '$geneids_raw' > '$geneids' || true"
 
-  # Chunk gene_ids into a pool manifest (one task per CACHE_CHUNK genes). Built in
-  # Python for clean JSON; skipped in dry-run (no gene-id file exists yet).
-  if [[ "$EXECUTE" -eq 1 ]]; then
-    python3 - "$geneids" "$manifest" "$CACHE_CHUNK" <<'PY'
-import json, sys
-ids = [l.strip() for l in open(sys.argv[1]) if l.strip() and l.strip() != "gene_id"]
-chunk = int(sys.argv[3])
-tasks = [{"gene_ids": ids[i:i+chunk], "label": f"cache {i}-{i+chunk}"}
-         for i in range(0, len(ids), chunk)]
-json.dump(tasks, open(sys.argv[2], "w"))
-print(f"{len(ids)} genes -> {len(tasks)} cache tasks")
-PY
-  else
-    echo "DRY-RUN: chunk $geneids into $manifest (${CACHE_CHUNK} genes/task)"
-  fi
-
-  # Job-wide payload carries the table paths + output prefix; each task carries its
-  # gene_ids chunk. The pool worker reuses genohype_core::export::build_cache.
-  local payload
-  payload="$(printf '{"action":"build_cache","genes_path":"%s","variants_path":"%s","output_prefix":"%s"}' \
-             "$GENES_HT" "$VARIANTS_HT" "$CACHE_PREFIX")"
-  run genohype pool submit "$POOL" -- custom --payload "$payload" --manifest "$manifest"
+  # Materialize the blobs straight to the (gs://) cache prefix.
+  run genohype export cache-build "$GENES_HT" "$VARIANTS_HT" "$CACHE_PREFIX" --gene-ids-file "$geneids"
 }
 
 # ---------------------------------------------------------------------------
