@@ -28,6 +28,12 @@ import { dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  runClientWasmSuite,
+  BrowserMetricSource,
+  type MetricSource,
+  type Axis3BucketConfig,
+} from './playwright.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..');
@@ -101,6 +107,18 @@ export interface RunnerOptions {
   /** Self-test only: hit this URL to simulate a cache clear instead of SSH. */
   coldResetUrl?: string;
   gitSha?: string;
+
+  // --- axis 3 (browser-direct / client-wasm) ------------------------------
+  /** Run the Phase-7 Playwright (client-wasm) step after axis 1/2. */
+  axis3: boolean;
+  /** Served harness page (frontend/bench-harness.html) for the headless browser. */
+  axis3HarnessUrl?: string;
+  /** HTTPS base for `{gene_id}.json` cache blobs (wasm-gcs-cached). */
+  axis3CacheBaseUrl?: string;
+  /** HTTPS URL of the sorted browser-tuned Parquet (wasm-gcs-duckdb). */
+  axis3ParquetUrl?: string;
+  /** Optional DuckDB-WASM ESM override (default jsDelivr). */
+  axis3DuckdbUrl?: string;
 }
 
 // ===========================================================================
@@ -807,7 +825,44 @@ export async function runSuite(opts: RunnerOptions): Promise<{ suiteId: string; 
     }
   }
 
+  // Close the main writer before axis 3 — its Playwright driver opens its own
+  // connection on the same (WAL) results DB (benchmark/playwright.ts).
   db.close();
+
+  // --- Axis 3 (browser-direct, client-wasm) — Phase 7 -----------------------
+  if (opts.axis3) {
+    // Real Playwright source only under --execute (and only with the bucket layout
+    // supplied). Otherwise dry-run: the driver prints the plan and writes nothing,
+    // mirroring how the cold protocol prints SSH without --execute.
+    let source: MetricSource | null = null;
+    if (opts.execute) {
+      if (!opts.axis3HarnessUrl || !opts.axis3CacheBaseUrl || !opts.axis3ParquetUrl) {
+        throw new Error(
+          'axis-3 --execute needs --axis3-harness-url, --axis3-cache-base-url and --axis3-parquet-url',
+        );
+      }
+      const cfg: Axis3BucketConfig = {
+        harnessUrl: opts.axis3HarnessUrl,
+        cacheBaseUrl: opts.axis3CacheBaseUrl,
+        parquetUrl: opts.axis3ParquetUrl,
+        duckdbModuleUrl: opts.axis3DuckdbUrl,
+      };
+      source = new BrowserMetricSource(cfg);
+    }
+    const axis3 = await runClientWasmSuite({
+      dbPath: opts.dbPath,
+      suiteId,
+      scale: opts.scale,
+      width: 'browser-minimal',
+      warmupCount: opts.warmupCount,
+      measureCount: opts.measureCount,
+      source,
+      apiUrl: opts.axis3HarnessUrl,
+      gitSha: opts.gitSha,
+    });
+    nWritten += axis3.cells;
+  }
+
   console.log(`\n=== suite ${suiteId} complete: ${nWritten} cells written to ${opts.dbPath} ===`);
   return { suiteId, cells: nWritten };
 }
@@ -865,6 +920,11 @@ export function parseArgs(): RunnerOptions {
     oracle: !flag('no-oracle'),
     coldResetUrl: arg('cold-reset-url'),
     gitSha: gitSha(),
+    axis3: flag('axis3'),
+    axis3HarnessUrl: arg('axis3-harness-url'),
+    axis3CacheBaseUrl: arg('axis3-cache-base-url'),
+    axis3ParquetUrl: arg('axis3-parquet-url'),
+    axis3DuckdbUrl: arg('axis3-duckdb-url'),
   };
 }
 

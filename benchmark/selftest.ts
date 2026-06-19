@@ -36,6 +36,16 @@ import {
   runSuite,
   type RunnerOptions,
 } from './run.ts';
+import {
+  summarizeResourceTimings,
+  measurementToRecord,
+  parseRegion,
+  buildArmQueries,
+  runClientWasmSuite,
+  SyntheticMetricSource,
+  type ResourceTimingSample,
+  type BrowserMeasurement,
+} from './playwright.ts';
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: string) {
@@ -124,6 +134,7 @@ function baseOpts(
     axis2Concurrencies: [1, 3],
     oracle: false,
     gitSha: 'selftest',
+    axis3: false,
   };
 }
 
@@ -224,10 +235,109 @@ async function testEndToEnd() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 10. Axis-3 (Phase 7, client-wasm) — pure aggregation + synthetic end-to-end.
+//     No browser, no GCS: the SyntheticMetricSource exercises the exact
+//     aggregate→SQLite path the real Playwright run uses, validating the
+//     cross-phase column contract the dashboard's "End-to-End Client Latency"
+//     figure reads (rtt_count, network_rtt_ms, wasm_decode_ms, wasm_init_ms).
+// ---------------------------------------------------------------------------
+function testAxis3Pure() {
+  console.log('\n[10] axis-3 pure aggregation');
+  // resource-timing summary: span (not sum) of overlapping fetches; byte total.
+  const samples: ResourceTimingSample[] = [
+    { name: 'a', startTime: 0, requestStart: 10, responseStart: 30, responseEnd: 50, transferSize: 100, encodedBodySize: 100, decodedBodySize: 100 },
+    { name: 'b', startTime: 0, requestStart: 12, responseStart: 40, responseEnd: 70, transferSize: 200, encodedBodySize: 200, decodedBodySize: 200 },
+  ];
+  const sum = summarizeResourceTimings(samples);
+  check('summarize rttCount = #samples', sum.rttCount === 2, `${sum.rttCount}`);
+  check('summarize networkSpan = last end − first start (70−10)', sum.networkSpanMs === 60, `${sum.networkSpanMs}`);
+  check('summarize payloadBytes = sum transferSize', sum.payloadBytes === 300, `${sum.payloadBytes}`);
+  check('summarize empty = zeros', summarizeResourceTimings([]).rttCount === 0);
+
+  // measurementToRecord: network + decode == wall (the chart's hot-bar invariant).
+  const m: BrowserMeasurement = { wallMs: 100, decodeMs: 28, initMs: 400, bodyBytes: 1_200_000, resourceSamples: samples, rowCount: 1200 };
+  const rec = measurementToRecord(m, { variant: 'duckdb', queryType: 'region-100kb', queryClass: 'uncacheable', region: { contig: 'chr21', start: 1, end: 2 } }, 0, 'measure', 400);
+  check('record network+decode == wall', approx(rec.networkRttMs + rec.wasmDecodeMs, rec.latencyWallMs, 1e-9), `${rec.networkRttMs}+${rec.wasmDecodeMs}`);
+  check('record decode preserved', rec.wasmDecodeMs === 28);
+  check('record rtt_count from samples', rec.rttCount === 2);
+  check('record wasm_init from session', rec.wasmInitMs === 400);
+  check('record body bytes preferred', rec.payloadBytes === 1_200_000);
+
+  // region parsing + arm query plans.
+  const r = parseRegion('chr21-10400000-10500000');
+  check('parseRegion contig', r.contig === 'chr21', r.contig);
+  check('parseRegion start/end', r.start === 10400000 && r.end === 10500000, `${r.start}-${r.end}`);
+  const wl = { scale: 'smoke', queries: { 'gene-view': [{ id: 'ENSG1' }], 'region-100kb': [{ region: 'chr21-1-2' }] } };
+  const cachedQs = buildArmQueries('wasm-gcs-cached', wl, 5);
+  check('cached arm → gene-view/cacheable', cachedQs.length === 5 && cachedQs.every((q) => q.queryType === 'gene-view' && q.queryClass === 'cacheable' && q.variant === 'cached'));
+  const duckQs = buildArmQueries('wasm-gcs-duckdb', wl, 5);
+  check('duckdb arm → region/uncacheable', duckQs.length === 5 && duckQs.every((q) => q.queryType === 'region-100kb' && q.queryClass === 'uncacheable' && q.variant === 'duckdb' && !!q.region));
+}
+
+async function testAxis3EndToEnd() {
+  console.log('\n[10b] axis-3 synthetic end-to-end → SQLite');
+  const dbPath = resolve(tmpdir(), `gnomad-bench-axis3-${process.pid}.sqlite`);
+  rmSync(dbPath, { force: true });
+  try {
+    const { cells } = await runClientWasmSuite({
+      dbPath,
+      suiteId: 'axis3test',
+      scale: 'smoke',
+      width: 'browser-minimal',
+      warmupCount: 5,
+      measureCount: 20,
+      source: new SyntheticMetricSource(),
+    });
+    check('axis-3 wrote 2 cells (cached + duckdb)', cells === 2, `${cells}`);
+
+    const db = new DatabaseSync(dbPath);
+    const runs = db.prepare("SELECT * FROM runs WHERE tier='client-wasm'").all() as any[];
+    check('runs tier=client-wasm', runs.length === 2, `${runs.length}`);
+    check('arms = wasm-gcs-cached + wasm-gcs-duckdb',
+      runs.map((r) => r.arm).sort().join(',') === 'wasm-gcs-cached,wasm-gcs-duckdb',
+      runs.map((r) => r.arm).join(','));
+    check('axis-3 n_measured == measureCount', runs.every((r) => r.n_measured === 20), JSON.stringify(runs.map((r) => r.n_measured)));
+    check('axis-3 warmups discarded', runs.every((r) => r.n_warmup_discarded === 5));
+
+    // every measured client-wasm request carries the axis-3 columns.
+    const reqs = db.prepare(
+      "SELECT * FROM requests WHERE phase='measure' AND run_id IN (SELECT id FROM runs WHERE tier='client-wasm')",
+    ).all() as any[];
+    check('axis-3 measured requests written', reqs.length === 40, `${reqs.length}`);
+    check('rtt_count populated', reqs.every((r) => r.rtt_count != null && r.rtt_count >= 1));
+    check('network_rtt_ms + wasm_decode_ms ≈ latency_wall_ms', reqs.every((r) => approx(r.network_rtt_ms + r.wasm_decode_ms, r.latency_wall_ms, 1e-6)));
+    check('payload_bytes populated', reqs.every((r) => r.payload_bytes != null && r.payload_bytes > 0));
+
+    // wasm_init_ms: present on duckdb measured rows, NULL on the no-WASM cached arm.
+    const cachedReqs = db.prepare(
+      "SELECT wasm_init_ms FROM requests WHERE phase='measure' AND run_id LIKE '%wasm-gcs-cached%'",
+    ).all() as any[];
+    check('cached arm: wasm_init_ms NULL (no WASM)', cachedReqs.every((r) => r.wasm_init_ms == null), `${cachedReqs.length}`);
+    const duckReqs = db.prepare(
+      "SELECT wasm_init_ms, rtt_count FROM requests WHERE phase='measure' AND run_id LIKE '%wasm-gcs-duckdb%'",
+    ).all() as any[];
+    check('duckdb arm: wasm_init_ms set (one-time module init)', duckReqs.every((r) => r.wasm_init_ms != null && r.wasm_init_ms > 0));
+    check('duckdb arm: multi-RTT (footer→stats→chunks)', duckReqs.every((r) => r.rtt_count >= 3));
+    const cachedRtt = db.prepare(
+      "SELECT rtt_count FROM requests WHERE phase='measure' AND run_id LIKE '%wasm-gcs-cached%' LIMIT 1",
+    ).get() as any;
+    check('cached arm: 1 RTT (single blob GET)', cachedRtt.rtt_count === 1, `${cachedRtt?.rtt_count}`);
+
+    db.close();
+  } finally {
+    rmSync(dbPath, { force: true });
+    rmSync(`${dbPath}-wal`, { force: true });
+    rmSync(`${dbPath}-shm`, { force: true });
+  }
+}
+
 async function main() {
   console.log('=== gnomad-bench Phase 5 runner — self-test ===');
   testPureMath();
   await testEndToEnd();
+  testAxis3Pure();
+  await testAxis3EndToEnd();
   console.log(`\n=== ${failures === 0 ? 'ALL CHECKS PASSED' : `${failures} CHECK(S) FAILED`} ===`);
   process.exit(failures === 0 ? 0 : 1);
 }
