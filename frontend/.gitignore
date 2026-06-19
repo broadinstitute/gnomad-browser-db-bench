@@ -1,0 +1,6 @@
+node_modules
+dist
+*.tsbuildinfo
+# Generated results snapshot (exported from the Phase-5 SQLite store) + fixtures.
+public/benchmark-data.json
+src/fixtures/*.sqlite

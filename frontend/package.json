@@ -1,0 +1,36 @@
+{
+  "name": "gnomad-bench-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Phase 6 — benchmark results dashboard (TypeScript + Visx, forked style from gnomad-browser-lite/frontend). Reads the Phase-5 SQLite results store via an exported JSON snapshot.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
+    "export-results": "node --experimental-strip-types --no-warnings scripts/export-results.ts",
+    "make-fixture": "node --experimental-strip-types --no-warnings scripts/make-fixture.ts",
+    "selftest": "tsx scripts/selftest.ts"
+  },
+  "dependencies": {
+    "@visx/axis": "^3.12.0",
+    "@visx/group": "^3.12.0",
+    "@visx/scale": "^3.12.0",
+    "@visx/shape": "^3.12.0",
+    "jspdf": "^2.5.2",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "styled-components": "^6.3.8",
+    "svg2pdf.js": "^2.2.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.2.5",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^4.7.0",
+    "tsx": "^4.22.4",
+    "typescript": "~5.9.3",
+    "vite": "^5.4.21"
+  }
+}

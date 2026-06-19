@@ -151,3 +151,43 @@ CREATE TABLE IF NOT EXISTS requests (
 
 CREATE INDEX IF NOT EXISTS idx_requests_run   ON requests(run_id);
 CREATE INDEX IF NOT EXISTS idx_requests_phase ON requests(run_id, phase);
+
+-- ---------------------------------------------------------------------------
+-- arm_footprints — per-arm disk / RAM / ingest / $ for the dashboard's
+-- disk-and-cost table (Phase 6).
+--
+-- This is NOT produced by the runner — it is the durable home for the numbers
+-- Phase 4 ingest records ("Disk footprint recorded: `df -h` on each DB VM's
+-- local-SSD … feeds the DESIGN disk/$ table" — docs/phase4-ingest.md) and the
+-- Phase 0 sizing extrapolation. The table lives here because schema.sql is the
+-- single cross-phase SQLite contract; Phase 4's `--execute` final pass INSERTs
+-- one row per (arm, scale, schema_width); the Phase 6 dashboard READs it for the
+-- disk/cost figure. Built additively (CREATE TABLE IF NOT EXISTS) so adding it
+-- never disturbs an existing results DB. Until the final pass populates it, the
+-- dashboard simply shows an empty footprint table (it degrades gracefully).
+--
+-- monthly_cost_usd is the storage+compute estimate for the arm's steady-state
+-- serving shape (e.g. on-demand DB VM + local-SSD, or $0-compute object storage
+-- for hail-gcs / gcs-cache-file / wasm-*). disk_bytes is the on-disk footprint
+-- of the loaded store (the headline cost-driver); ram_bytes is the resident set
+-- the arm needs to serve its hot path (e.g. gcs-cache-mem holds all blobs in RAM).
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS arm_footprints (
+    arm              TEXT NOT NULL,                  -- es|postgres|…|gcs-cache-mem|wasm-gcs-duckdb
+    scale            TEXT NOT NULL,                  -- smoke | subset | full
+    schema_width     TEXT NOT NULL,                  -- full | browser-minimal
+    measured_at      TEXT,                           -- ISO-8601 UTC (null = Phase-0 estimate)
+    is_estimate      INTEGER NOT NULL DEFAULT 0,     -- bool: 1 = extrapolated (Phase 0), 0 = measured (Phase 4)
+
+    disk_bytes       INTEGER,                        -- on-disk footprint of the loaded store
+    ram_bytes        INTEGER,                        -- resident RAM needed to serve the hot path
+    ingest_secs      REAL,                           -- wall-clock ingest/cache-build time
+    n_variants       INTEGER,                        -- rows/docs loaded (reconciliation aid)
+    cache_blob_count INTEGER,                        -- gcs-cache arms: #{gene_id}.json blobs built
+
+    vm_type          TEXT,                           -- e.g. n2-standard-16, n2-highmem-16, or '—' ($0-compute)
+    monthly_cost_usd REAL,                           -- steady-state storage+compute estimate
+    notes            TEXT,
+
+    PRIMARY KEY (arm, scale, schema_width)
+);
