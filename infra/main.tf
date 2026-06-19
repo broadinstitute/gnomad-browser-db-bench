@@ -312,7 +312,7 @@ resource "google_cloud_run_v2_service" "api" {
       image = var.api_image
 
       ports {
-        container_port = 8000
+        container_port = var.api_port
       }
 
       # Backend selection + DB connection are supplied at runtime (Phase 4/5),
@@ -320,6 +320,13 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "RUST_LOG"
         value = "info"
+      }
+
+      # The backend resolves its listen port from $PORT (falls back to 3000),
+      # so it must match container_port for Cloud Run to route traffic.
+      env {
+        name  = "PORT"
+        value = tostring(var.api_port)
       }
 
       resources {

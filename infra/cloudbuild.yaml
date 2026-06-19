@@ -1,0 +1,31 @@
+# Cloud Build — build & push the gnomad-bench shared API image with Kaniko layer
+# caching. The build CONTEXT is the staged, hermetic dir assembled by
+# scripts/build-api-image.sh (the genohype workspace + gnomad-browser-lite/backend);
+# the Dockerfile ships with the crate.
+#
+# Submit via:  gcloud builds submit <staged-dir> --config infra/cloudbuild.yaml \
+#                --substitutions _IMAGE=...:<tag>,_IMAGE_SHA=...:<sha>
+# (scripts/build-api-image.sh wraps this.)
+
+steps:
+  - name: 'gcr.io/kaniko-project/executor:latest'
+    args:
+      - '--dockerfile=gnomad-browser-lite/backend/Dockerfile'
+      - '--context=.'
+      - '--destination=${_IMAGE}'
+      - '--destination=${_IMAGE_SHA}'
+      - '--cache=true'
+      - '--cache-ttl=168h' # 7 days
+      - '--cache-repo=${_CACHE_REPO}'
+
+substitutions:
+  _IMAGE: 'us-docker.pkg.dev/gnomadev/gnomad/gnomad-bench-api:latest'
+  _IMAGE_SHA: 'us-docker.pkg.dev/gnomadev/gnomad/gnomad-bench-api:unknown'
+  _CACHE_REPO: 'us-docker.pkg.dev/gnomadev/gnomad/gnomad-bench-api-cache'
+
+# A cold Rust build (DuckDB bundled + ES/Postgres clients) far exceeds the 10m
+# default; give it an hour. Bump machineType if cold builds are too slow.
+timeout: 3600s
+options:
+  machineType: 'E2_HIGHCPU_8'
+  logging: CLOUD_LOGGING_ONLY

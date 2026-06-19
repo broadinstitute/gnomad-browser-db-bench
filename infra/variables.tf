@@ -182,6 +182,12 @@ variable "api_image" {
   default     = "us-docker.pkg.dev/gnomadev/gnomad/gnomad-bench-api:latest"
 }
 
+variable "api_port" {
+  description = "Port the API container listens on (passed as both container_port and $PORT)."
+  type        = number
+  default     = 8000
+}
+
 variable "api_cpu" {
   description = "Cloud Run API CPU limit."
   type        = string
