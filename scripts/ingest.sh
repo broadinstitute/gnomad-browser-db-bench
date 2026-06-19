@@ -177,6 +177,37 @@ run_db() {
       --command "$*"
 }
 
+# ---------------------------------------------------------------------------
+# Parallel fan-out: the per-arm loads run on SEPARATE VMs (and the parquet export
+# on the operator), so they have no shared bottleneck — running them concurrently
+# turns a stage from sum-of-arms into max-of-arms. `prun <label> <cmd...>` queues a
+# job (own log file); `pwait` blocks on all queued jobs, streams each job's log in
+# order, and exits non-zero if ANY failed (preserves the `set -e` halt-on-error
+# contract). In dry-run the inner `run` just prints, so parallelism is harmless.
+# ---------------------------------------------------------------------------
+_PRUN_PIDS=(); _PRUN_LOGS=(); _PRUN_LABELS=()
+prun() {
+  local label="$1"; shift
+  local log="/tmp/gnomad-bench-${SCALE}-${label}.$$.log"
+  ( "$@" ) >"$log" 2>&1 &
+  _PRUN_PIDS+=("$!"); _PRUN_LOGS+=("$log"); _PRUN_LABELS+=("$label")
+  echo "  [parallel] started ${label} (pid $!)"
+}
+pwait() {
+  local fail=0 i
+  for i in "${!_PRUN_PIDS[@]}"; do
+    wait "${_PRUN_PIDS[$i]}" || fail=1
+  done
+  for i in "${!_PRUN_LOGS[@]}"; do
+    echo "───────────────── ${_PRUN_LABELS[$i]} ─────────────────"
+    cat "${_PRUN_LOGS[$i]}" 2>/dev/null; rm -f "${_PRUN_LOGS[$i]}"
+  done
+  _PRUN_PIDS=(); _PRUN_LOGS=(); _PRUN_LABELS=()
+  if [[ $fail -ne 0 ]]; then
+    echo "ERROR: a parallel step failed (see per-arm logs above)"; exit 1
+  fi
+}
+
 # Interval flags for the active scale (empty for full = whole genome).
 scale_interval_flags() {
   case "$SCALE" in
@@ -193,16 +224,15 @@ banner() { echo; echo "=== $* ==="; }
 # Gene-view queries (the dominant workload) fail on these arms without it.
 # ---------------------------------------------------------------------------
 load_genes() {
-  banner "Step 1: genes-table load (postgres + es)"
+  banner "Step 1: genes-table load (postgres + es) — parallel"
   local ivl; ivl="$(scale_interval_flags)"
 
-  # Postgres genes table.
-  run_db postgres \
+  # Postgres genes table + Elasticsearch genes index, concurrently (separate VMs).
+  prun genes-postgres run_db postgres \
     "genohype export genes-postgres '$GENES_HT' postgres://bench@localhost/bench genes $ivl --recreate"
-
-  # Elasticsearch genes index.
-  run_db es \
+  prun genes-es run_db es \
     "genohype export genes-elasticsearch '$GENES_HT' http://localhost:9200 genes_grch38 --shards $(es_shards "$SCALE") $ivl --recreate"
+  pwait
 }
 
 # ---------------------------------------------------------------------------
@@ -211,22 +241,26 @@ load_genes() {
 # the export bucket. clickhouse/duckdb reuse the existing genohype exporters.
 # ---------------------------------------------------------------------------
 load_variants() {
-  banner "Step 2: variants load (width=$WIDTH)"
+  banner "Step 2: variants load (width=$WIDTH) — parallel"
   local ivl; ivl="$(scale_interval_flags)"
 
-  run_db postgres \
+  # Each DB load runs ON its own VM (in-cloud GCS read); the parquet export runs on
+  # the operator. No shared bottleneck, so fan them out concurrently — wall-clock is
+  # the slowest single arm, not the sum.
+  prun var-postgres run_db postgres \
     "genohype export postgres '$VARIANTS_HT' postgres://bench@localhost/bench variants --width $WIDTH $ivl --recreate"
-
-  run_db es \
+  prun var-es run_db es \
     "genohype export elasticsearch '$VARIANTS_HT' http://localhost:9200 gnomad_v4_variants --shards $(es_shards "$SCALE") --width $WIDTH $ivl --recreate --forcemerge"
-
-  run_db clickhouse \
+  prun var-clickhouse run_db clickhouse \
     "genohype export clickhouse '$VARIANTS_HT' http://localhost:8123 variants $ivl"
 
   # duckdb arm + axis-3 wasm-gcs-duckdb: browser-tuned Parquet (~100k-row groups,
-  # sorted by (contig,pos)) to the CORS export bucket. Run on the spot pool.
-  run genohype export parquet "$VARIANTS_HT" "gs://${EXPORT_BUCKET}/parquet/${SCALE}/variants.parquet" \
-      --width "$WIDTH" $ivl
+  # sorted by (contig,pos)) to the CORS export bucket. NB this one runs on the
+  # operator host (GCS→here→GCS); for subset/full move it to the spot pool.
+  prun var-parquet run genohype export parquet \
+    "$VARIANTS_HT" "gs://${EXPORT_BUCKET}/parquet/${SCALE}/variants.parquet" --width "$WIDTH" $ivl
+
+  pwait
 }
 
 # ---------------------------------------------------------------------------
