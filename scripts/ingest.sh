@@ -308,11 +308,15 @@ verify() {
   banner "Step 4: verification"
 
   # Source row count per region (the reconciliation target). `loaded == source`.
-  run genohype query "$VARIANTS_HT" $(scale_interval_flags) --count
+  # Best-effort: this is an informational GCS read (the genohype `query` path has
+  # no retry yet, unlike the export paths) and a transient "Generic GCS error"
+  # must not abort the per-arm counts + footprint capture that follow.
+  run genohype query "$VARIANTS_HT" $(scale_interval_flags) --count \
+    || echo "WARN: source-count query failed (transient GCS read) — informational only, continuing"
 
   # Per-arm loaded counts.
-  run_db postgres "psql -At -U bench -d bench -c 'SELECT count(*) FROM variants;'"
-  run_db postgres "psql -At -U bench -d bench -c 'SELECT count(*) FROM genes;'"
+  run_db postgres "sudo -u postgres psql -At -d bench -c 'SELECT count(*) FROM variants;'"
+  run_db postgres "sudo -u postgres psql -At -d bench -c 'SELECT count(*) FROM genes;'"
   run_db es       "curl -s localhost:9200/gnomad_v4_variants/_count"
   run_db es       "curl -s localhost:9200/genes_grch38/_count"
   run_db clickhouse "clickhouse-client -q 'SELECT count(*) FROM variants'"
@@ -356,7 +360,7 @@ fp_disk_bytes() {
   # `df -B1 --output=used` prints a header + one number; tail to the number.
   # Fall back to '/' if the SSD mount is absent. GCS arms have no VM → empty.
   gcloud compute ssh "$vm" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap \
-    --command "df -B1 --output=used '$DATA_MOUNT' 2>/dev/null | tail -1 | tr -d '[:space:]' || df -B1 --output=used / | tail -1 | tr -d '[:space:]'" \
+    --command "( df -B1 --output=used '$DATA_MOUNT' 2>/dev/null || df -B1 --output=used / ) | tail -1 | tr -d '[:space:]'" \
     2>/dev/null || echo ""
 }
 
@@ -365,7 +369,7 @@ fp_arm_count() {
   local arm="$1"
   local vm="gnomad-bench-${SCALE}-db-${arm}"
   case "$arm" in
-    postgres)   gcloud compute ssh "$vm" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap --command "psql -At -U bench -d bench -c 'SELECT count(*) FROM variants;'" 2>/dev/null || echo "" ;;
+    postgres)   gcloud compute ssh "$vm" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap --command "sudo -u postgres psql -At -d bench -c 'SELECT count(*) FROM variants;'" 2>/dev/null || echo "" ;;
     es)         gcloud compute ssh "$vm" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap --command "curl -s localhost:9200/gnomad_v4_variants/_count | sed -E 's/.*\"count\":([0-9]+).*/\\1/'" 2>/dev/null || echo "" ;;
     clickhouse) gcloud compute ssh "$vm" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap --command "clickhouse-client -q 'SELECT count(*) FROM variants'" 2>/dev/null || echo "" ;;
     *)          echo "" ;;
@@ -439,7 +443,12 @@ INGEST_START="$SECONDS"
 INGEST_SECS="$(( SECONDS - INGEST_START ))"
 
 if [[ "$SKIP_VERIFY" -ne 1 ]]; then
-  verify
+  # verify is an informational sanity-print step (source/loaded counts, df). Its
+  # checks can fail transiently (GCS reads) or on a VM's local-socket auth without
+  # invalidating the run — and they must NOT abort the footprint capture that
+  # follows (the actual arm_footprints deliverable; its measurements are already
+  # best-effort). Calling it via `||` also suppresses set -e inside verify.
+  verify || echo "WARN: Step 4 verify sanity-checks failed (informational) — continuing to footprint capture"
   record_footprints
 fi
 
