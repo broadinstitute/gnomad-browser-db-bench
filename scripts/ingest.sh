@@ -272,13 +272,15 @@ load_variants() {
   # which OOMs the small smoke VM on the nested-array columns. postgres/es/duckdb
   # still give a valid comparison; clickhouse needs a streaming insert or bigger VM.
   prun_optional var-clickhouse run_db clickhouse \
-    "genohype export clickhouse '$VARIANTS_HT' http://localhost:8123 variants $ivl"
+    "genohype export clickhouse '$VARIANTS_HT' http://localhost:8123 variants --width $WIDTH $ivl"
 
-  # duckdb arm + axis-3 wasm-gcs-duckdb: Parquet to the CORS export bucket. NB
-  # `export parquet` has no --width (writes the full schema) and runs on the
-  # operator host (GCS→here→GCS); for subset/full move it to the spot pool.
+  # duckdb arm + axis-3 wasm-gcs-duckdb: Parquet to the CORS export bucket. Runs
+  # on the operator host (GCS→here→GCS); for subset/full move it to the spot pool.
+  # --width narrows the parquet schema/rows so the duckdb arm's footprint is
+  # apples-to-apples with the other browser-minimal arms (only honored on the
+  # streaming/interval path — smoke/subset pass --interval; full has no flag).
   prun var-parquet run genohype export parquet \
-    "$VARIANTS_HT" "gs://${EXPORT_BUCKET}/parquet/${SCALE}/variants.parquet" $ivl
+    "$VARIANTS_HT" "gs://${EXPORT_BUCKET}/parquet/${SCALE}/variants.parquet" --width $WIDTH $ivl
 
   pwait
 }
