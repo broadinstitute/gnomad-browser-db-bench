@@ -1,0 +1,16 @@
+# gnomad-bench arm: duckdb. Served by the shared Rust API (gnomad-browser-lite
+# backend) on Cloud Run. The DuckDB backend opens an in-memory connection and
+# registers `variants`/`genes` VIEWs over Parquet files found in `data_dir`
+# (backend/src/backend/duckdb.rs: data_dir.join("variants.parquet") /
+# "genes.parquet"). The bench export bucket (gnomad-bench-export) is gcsfuse-
+# mounted into the Cloud Run container at /mnt/cfg, so data_dir points at the
+# gcsfuse'd Parquet dir; DuckDB reads the Parquet over the mount lazily per query.
+#
+# The Parquet carries the native nested gnomAD schema (locus STRUCT(contig,
+# position), exome/genome STRUCTs, transcript_consequences LIST<STRUCT>), matching
+# the backend's primary nested queries (locus.contig, exome.freq."all".ac,
+# transcript_consequences[1].major_consequence). Built from the postgres `variants`
+# JSONB via DuckDB read_json_auto struct inference (see scripts/ingest.sh notes).
+[backend]
+type = "duckdb"
+data_dir = "/mnt/cfg/duckdb/smoke"
