@@ -303,6 +303,18 @@ export function coldCommandsFor(arm: string): string[] {
   }
 }
 
+/**
+ * The DB VM whose caches the cold protocol must clear for `arm`. Usually the
+ * arm's own VM (`gnomad-bench-<scale>-db-<arm>`), but the tiered arms have no
+ * VM of their own — their fast tier is the already-loaded Postgres arm, so the
+ * cold protocol (drop_caches + restart postgresql, see `coldCommandsFor`) must
+ * target the postgres VM.
+ */
+export function coldVmFor(arm: string, scale: Scale): string {
+  const host = arm.startsWith('tiered') ? 'postgres' : arm;
+  return `gnomad-bench-${scale}-db-${host}`;
+}
+
 /** Pluggable cache-clear strategy so selftest can substitute a mock reset. */
 interface ColdProtocol {
   /** Returns true if a clear was actually issued (so the assertion is meaningful). */
@@ -324,7 +336,7 @@ class SshColdProtocol implements ColdProtocol {
       console.log(`  [cold] ${arm}: no DB cache to clear (GCS-backed / cache-is-SUT)`);
       return false;
     }
-    const vm = `gnomad-bench-${scale}-db-${arm}`;
+    const vm = coldVmFor(arm, scale);
     const remote = cmds.join(' && ');
     const ssh = `gcloud compute ssh ${vm} --project ${this.project} --zone ${this.zone} --tunnel-through-iap --command ${JSON.stringify(remote)}`;
     if (!this.execute) {

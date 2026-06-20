@@ -1,0 +1,21 @@
+# gnomad-bench arm: tiered-cds. Region-aware two-tier router behind the shared
+# Rust API. The hot set = CDS exons + splice buffer (~1.5% of genome); a region
+# query 100%-contained in the hot set goes to the fast tier (postgres on the
+# bench VPC), anything spanning a cold gap (e.g. a gene-view region that crosses
+# introns) goes entirely to the hail-gcs cold tier. No new ingest — reuses the
+# already-loaded postgres arm as the fast tier. Mounted into Cloud Run from
+# gs://gnomad-bench-export/config/ and selected with `backend --config
+# /mnt/cfg/config/tiered-cds.toml`.
+[backend]
+type = "tiered"
+routing = "cds"
+genes_path = "gs://gcp-public-data--gnomad/resources/grch38/browser/gnomad.genes.GRCh38.GENCODEv39.pext.ht"
+
+[backend.fast]
+type = "postgres"
+database_url = "postgres://bench@10.190.0.10:5432/bench"
+
+[backend.fallback]
+type = "hail"
+variants_path = "gs://gcp-public-data--gnomad/release/4.1.1/ht/browser/gnomad.browser.v4.1.1.sites.ht"
+genes_path = "gs://gcp-public-data--gnomad/resources/grch38/browser/gnomad.genes.GRCh38.GENCODEv39.pext.ht"

@@ -1,0 +1,21 @@
+# gnomad-bench arm: tiered-genebody. Region-aware two-tier router behind the
+# shared Rust API. The hot set = full gene bodies + 10kb flank (~45% of genome);
+# a gene-view region query (which spans introns) stays 100%-contained in the hot
+# set and goes to the fast tier (postgres on the bench VPC), while only truly
+# off-gene regions fall to the hail-gcs cold tier. No new ingest — reuses the
+# already-loaded postgres arm as the fast tier. Mounted into Cloud Run from
+# gs://gnomad-bench-export/config/ and selected with `backend --config
+# /mnt/cfg/config/tiered-genebody.toml`.
+[backend]
+type = "tiered"
+routing = "genebody"
+genes_path = "gs://gcp-public-data--gnomad/resources/grch38/browser/gnomad.genes.GRCh38.GENCODEv39.pext.ht"
+
+[backend.fast]
+type = "postgres"
+database_url = "postgres://bench@10.190.0.10:5432/bench"
+
+[backend.fallback]
+type = "hail"
+variants_path = "gs://gcp-public-data--gnomad/release/4.1.1/ht/browser/gnomad.browser.v4.1.1.sites.ht"
+genes_path = "gs://gcp-public-data--gnomad/resources/grch38/browser/gnomad.genes.GRCh38.GENCODEv39.pext.ht"

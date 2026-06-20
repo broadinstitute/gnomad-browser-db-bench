@@ -1,0 +1,15 @@
+# gnomad-bench arm: gcs-cache-lazy. Same materialized-cache backend as gcs-cache
+# (mem/file), but mode=lazy keeps NO precomputed blobs: the first gene-view for a
+# gene is a cache miss → served by the hail fallback and written into an
+# in-process moka cache; subsequent views of that gene are warm. Measures the
+# warm-on-demand topology (cold first hit = hail-gcs latency, warm = RAM). No
+# cache_dir / no cache-build dependency.
+[backend]
+type = "gcscache"
+mode = "lazy"
+genes_path = "gs://gcp-public-data--gnomad/resources/grch38/browser/gnomad.genes.GRCh38.GENCODEv39.pext.ht"
+
+[backend.fallback]
+type = "hail"
+variants_path = "gs://gcp-public-data--gnomad/release/4.1.1/ht/browser/gnomad.browser.v4.1.1.sites.ht"
+genes_path = "gs://gcp-public-data--gnomad/resources/grch38/browser/gnomad.genes.GRCh38.GENCODEv39.pext.ht"
