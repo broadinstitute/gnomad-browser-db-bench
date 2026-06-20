@@ -292,6 +292,7 @@ export function coldCommandsFor(arm: string): string[] {
     : [dropCaches];
   switch (true) {
     case arm === 'postgres':
+    case arm === 'postgres-typed': // same loaded Postgres DB, typed-column read path
     case arm.startsWith('tiered'): // tiered fast tier is Postgres
       return [...base, 'sudo systemctl restart postgresql'];
     case arm === 'clickhouse':
@@ -311,7 +312,10 @@ export function coldCommandsFor(arm: string): string[] {
  * target the postgres VM.
  */
 export function coldVmFor(arm: string, scale: Scale): string {
-  const host = arm.startsWith('tiered') ? 'postgres' : arm;
+  // tiered (fast tier) and postgres-typed have no VM of their own — both run
+  // against the already-loaded `postgres` arm's DB VM, so the cold protocol
+  // targets it.
+  const host = (arm.startsWith('tiered') || arm === 'postgres-typed') ? 'postgres' : arm;
   return `gnomad-bench-${scale}-db-${host}`;
 }
 
