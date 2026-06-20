@@ -1,0 +1,13 @@
+# gnomad-bench arm: postgres-typed. Same loaded Postgres DB as the `postgres`
+# arm, but the browser-list scalars are read from STORED generated columns
+# (t_contig, t_pos, t_ac, t_an, t_consequence, t_gene_id, ...) materialized on
+# the `variants` table at load time — zero JSONB extraction on the hot path.
+# This is the "competent Postgres deployment" comparison point against the
+# wide-JSONB `postgres` arm. The detail view still reads the `data` JSONB.
+#
+# Mounted into the Cloud Run container from gs://gnomad-bench-export/config/ and
+# selected with `backend --config /mnt/cfg/config/postgres-typed.toml`.
+[backend]
+type = "postgres"
+database_url = "postgres://bench@10.190.0.10:5432/bench"
+query_mode = "typed"
