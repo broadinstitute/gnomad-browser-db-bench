@@ -1,0 +1,15 @@
+# gnomad-bench arm: gcs-cache-file. Same materialized-cache backend as gcs-cache
+# (mem), but mode=file reads each {gene_id}.json blob from disk per request instead
+# of preloading into RAM. The blobs are gcsfuse-mounted at /mnt/cfg/cache/variants,
+# so this measures the gcsfuse-file read+parse path (at subset/full this dir is
+# local SSD). Boots without the mem-mode preload, so no startup-probe risk.
+[backend]
+type = "gcscache"
+mode = "file"
+cache_dir = "/mnt/cfg/cache/variants"
+genes_path = "gs://gcp-public-data--gnomad/resources/grch38/browser/gnomad.genes.GRCh38.GENCODEv39.pext.ht"
+
+[backend.fallback]
+type = "hail"
+variants_path = "gs://gcp-public-data--gnomad/release/4.1.1/ht/browser/gnomad.browser.v4.1.1.sites.ht"
+genes_path = "gs://gcp-public-data--gnomad/resources/grch38/browser/gnomad.genes.GRCh38.GENCODEv39.pext.ht"
