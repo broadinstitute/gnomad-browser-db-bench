@@ -236,14 +236,19 @@ banner() { echo; echo "=== $* ==="; }
 # Gene-view queries (the dominant workload) fail on these arms without it.
 # ---------------------------------------------------------------------------
 load_genes() {
-  banner "Step 1: genes-table load (postgres + es) — parallel"
+  banner "Step 1: genes-table load (postgres + es + clickhouse) — parallel"
   local ivl; ivl="$(scale_interval_flags)"
 
-  # Postgres genes table + Elasticsearch genes index, concurrently (separate VMs).
+  # Postgres genes table + Elasticsearch genes index + ClickHouse genes table,
+  # concurrently (separate VMs).
   prun genes-postgres run_db postgres \
     "genohype export genes-postgres '$GENES_HT' postgres://bench@localhost/bench genes $ivl --recreate"
   prun genes-es run_db es \
     "genohype export genes-elasticsearch '$GENES_HT' http://localhost:9200 genes_grch38 --shards $(es_shards "$SCALE") $ivl --recreate"
+  # ClickHouse flat genes table (gene_id, gencode_symbol, ..., transcripts_json),
+  # matching the CH backend's flat genes query. Best-effort like its variants load.
+  prun_optional genes-clickhouse run_db clickhouse \
+    "genohype export genes-clickhouse '$GENES_HT' http://localhost:8123 genes $ivl --recreate"
   pwait
 }
 
@@ -320,6 +325,7 @@ verify() {
   run_db es       "curl -s localhost:9200/gnomad_v4_variants/_count"
   run_db es       "curl -s localhost:9200/genes_grch38/_count"
   run_db clickhouse "clickhouse-client -q 'SELECT count(*) FROM variants'"
+  run_db clickhouse "clickhouse-client -q 'SELECT count(*) FROM genes'"
 
   # Disk footprint per arm (Phase-0 extrapolation validation; DESIGN sizing table).
   for arm in postgres es clickhouse duckdb; do

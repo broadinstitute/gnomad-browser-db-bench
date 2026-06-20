@@ -1,0 +1,16 @@
+# gnomad-bench arm: clickhouse. Served by the shared Rust API (gnomad-browser-lite
+# backend) on Cloud Run, reaching the ClickHouse DB VM over the bench VPC.
+# Mounted into the Cloud Run container from gs://gnomad-bench-export/config/ and
+# selected with `--config /mnt/cfg/config/clickhouse.toml`.
+#
+# The `variants` table carries the NATIVE NESTED gnomAD schema that
+# `genohype export clickhouse` writes directly (locus Tuple(contig, position),
+# exome/genome structs, transcript_consequences Array(Tuple(...))) — the same
+# nested layout the duckdb arm reads. The backend projects those nested columns
+# down to the flat api::Variant shape entirely in SQL (no flatten/ETL step), so
+# this arm returns the identical response to postgres/es/duckdb. The flat `genes`
+# lookup table is loaded by `genohype export genes-clickhouse`.
+[backend]
+type = "clickhouse"
+url = "http://10.190.0.9:8123"
+database = "default"
