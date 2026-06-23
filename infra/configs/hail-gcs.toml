@@ -1,0 +1,13 @@
+# gnomad-bench arm: hail-gcs — the "no database" baseline. The shared Rust API
+# (gnomad-browser-lite backend) reads the public gnomAD Hail tables directly over
+# GCS on every request (no DB VM, no local copy, no precomputed cache). This is
+# the upper-bound-latency / lower-bound-cost reference the DB arms are measured
+# against; it is also the fallback embedded in the gcs-cache and tiered arms.
+#
+# No /mnt/cfg mount is required (paths are public gs:// URIs), but the Cloud Run
+# container still mounts the bench export bucket at /mnt/cfg for parity with the
+# other arms. Selected with `backend --config /mnt/cfg/config/hail-gcs.toml`.
+[backend]
+type = "hail"
+variants_path = "gs://gcp-public-data--gnomad/release/4.1.1/ht/browser/gnomad.browser.v4.1.1.sites.ht"
+genes_path = "gs://gcp-public-data--gnomad/resources/grch38/browser/gnomad.genes.GRCh38.GENCODEv39.pext.ht"

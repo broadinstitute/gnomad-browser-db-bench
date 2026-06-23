@@ -291,8 +291,7 @@ export function coldCommandsFor(arm: string): string[] {
     ? []
     : [dropCaches];
   switch (true) {
-    case arm === 'postgres':
-    case arm === 'postgres-typed': // same loaded Postgres DB, typed-column read path
+    case arm.startsWith('postgres'): // postgres-json (JSONB) + postgres-typed: same Postgres DB
     case arm.startsWith('tiered'): // tiered fast tier is Postgres
       return [...base, 'sudo systemctl restart postgresql'];
     case arm === 'clickhouse':
@@ -312,10 +311,10 @@ export function coldCommandsFor(arm: string): string[] {
  * target the postgres VM.
  */
 export function coldVmFor(arm: string, scale: Scale): string {
-  // tiered (fast tier) and postgres-typed have no VM of their own — both run
-  // against the already-loaded `postgres` arm's DB VM, so the cold protocol
-  // targets it.
-  const host = (arm.startsWith('tiered') || arm === 'postgres-typed') ? 'postgres' : arm;
+  // tiered (fast tier), postgres-json and postgres-typed have no VM of their
+  // own — all run against the one loaded Postgres DB VM
+  // (`gnomad-bench-<scale>-db-postgres`), so the cold protocol targets it.
+  const host = (arm.startsWith('tiered') || arm.startsWith('postgres')) ? 'postgres' : arm;
   return `gnomad-bench-${scale}-db-${host}`;
 }
 
@@ -641,7 +640,7 @@ class ResultsDb {
 
 /** The single-store + composite arms that have a DB VM and run on axis 1. */
 export const DEFAULT_ARMS = [
-  'es', 'clickhouse', 'duckdb', 'postgres', 'hail-gcs',
+  'es', 'clickhouse', 'duckdb', 'postgres-json', 'hail-gcs',
   'tiered-cds', 'tiered-genebody',
   'gcs-cache-mem', 'gcs-cache-file', 'gcs-cache-lazy',
 ];
@@ -679,7 +678,7 @@ export function fullScaleCells(opts: RunnerOptions): Cell[] {
   const cacheCeiling = planCells({ ...opts, widths: ['browser-minimal'], caches: ['on'] });
   const widthPenalty = planCells({
     ...opts,
-    arms: opts.arms.filter((a) => a === 'es' || a === 'postgres'),
+    arms: opts.arms.filter((a) => a === 'es' || a === 'postgres-json'),
     widths: ['full'],
     caches: ['off'],
   });

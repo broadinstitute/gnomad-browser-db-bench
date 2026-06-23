@@ -1,7 +1,11 @@
-# gnomad-bench arm: postgres. Served by the shared Rust API (gnomad-browser-lite
-# backend) on Cloud Run, reaching the postgres DB VM over the bench VPC.
-# Mounted into the Cloud Run container from gs://gnomad-bench-export/config/ and
-# selected with `backend --config /mnt/cfg/postgres.toml`.
+# gnomad-bench arm: postgres-json — the JSONB document-store read path (the
+# browser-list scalars are extracted from the wide JSONB `data` column at query
+# time; query_mode defaults to "jsonb"). Contrast the postgres-typed arm
+# (postgres-typed.toml), which reads pre-materialized typed columns from the
+# SAME loaded DB. Served by the shared Rust API (gnomad-browser-lite backend) on
+# Cloud Run, reaching the postgres DB VM over the bench VPC. Mounted from
+# gs://gnomad-bench-export/config/ and selected with
+# `backend --config /mnt/cfg/config/postgres.toml`.
 [backend]
 type = "postgres"
 database_url = "postgres://bench@10.190.0.10:5432/bench"

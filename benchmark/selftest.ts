@@ -103,7 +103,7 @@ function testPureMath() {
   check('buildSequence builds gene path', !!seq.find((q) => q.path.startsWith('/api/gene/')));
 
   console.log('\n[2b] DoE cell planning');
-  const opts = baseOpts('http://x', 'subset', ['es', 'postgres'], ['browser-minimal', 'full'], ['off', 'on'], [1, 10]);
+  const opts = baseOpts('http://x', 'subset', ['es', 'postgres-json'], ['browser-minimal', 'full'], ['off', 'on'], [1, 10]);
   const cells = planCells(opts);
   check('planCells count = arms*widths*caches*conc', cells.length === 2 * 2 * 2 * 2, `${cells.length}`);
   check('planCells cold on lowest concurrency only', cells.filter((c) => c.coldProtocol).length === 2 * 2 * 2, `${cells.filter((c) => c.coldProtocol).length}`);

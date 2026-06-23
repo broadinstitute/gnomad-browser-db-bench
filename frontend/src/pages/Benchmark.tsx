@@ -30,6 +30,7 @@ import { StackedTimingBars } from '../charts/StackedTimingBars.tsx';
 import { SaturationCurveChart } from '../charts/SaturationCurve.tsx';
 import { EndToEndBars } from '../charts/EndToEndBars.tsx';
 import { DiskCostTable } from '../charts/DiskCostTable.tsx';
+import { ResponsiveChart } from '../charts/ResponsiveChart.tsx';
 import { Legend } from '../charts/Legend.tsx';
 import { downloadPdf, downloadSvg } from '../export/svgExport.ts';
 import { COLORS, SEGMENT_COLORS } from '../theme.ts';
@@ -78,7 +79,9 @@ const Field = styled.label`
 `;
 const Grid = styled.div`
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  /* One figure per row: full-width panels mean no horizontal scrolling and
+     the x-axis bands (one per arm) stay well separated. */
+  grid-template-columns: 1fr;
   gap: 20px;
 `;
 const Card = styled.section`
@@ -158,7 +161,7 @@ function FigurePanel({
       </CardHead>
       {note ? <Note>{note}</Note> : null}
       {legend}
-      <div ref={ref} style={{ overflowX: 'auto' }}>
+      <div ref={ref} style={{ overflowX: 'hidden' }}>
         {children}
       </div>
     </Card>
@@ -181,6 +184,7 @@ export function BenchmarkView({ data, source }: { data: BenchmarkData; source: '
   const [cacheMode, setCacheMode] = useState<string>(() => (caches.includes('off') ? 'off' : caches[0] ?? 'off'));
   const [queryType, setQueryType] = useState('gene-view');
   const [satMetric, setSatMetric] = useState<'p95' | 'throughput'>('p95');
+  const [timingServerOnly, setTimingServerOnly] = useState(false);
 
   const cell: CellFilter = { scale, schemaWidth, cacheMode, tier: 'axis1', targetConcurrency: 1 };
   const sweepCell: CellFilter = { scale, schemaWidth, cacheMode, tier: 'axis1' };
@@ -264,24 +268,50 @@ export function BenchmarkView({ data, source }: { data: BenchmarkData; source: '
             </>
           }
         >
-          <BoxPlot boxes={boxes} title={`${queryType} · ${scale}`} labelOf={armLabel} />
+          <ResponsiveChart height={380} render={(w) => (
+            <BoxPlot boxes={boxes} width={w} height={380} title={`${queryType} · ${scale}`} labelOf={armLabel} />
+          )} />
         </FigurePanel>
 
         <FigurePanel
           title={`Where the time goes — ${queryType}`}
-          exportName={`timing-${queryType}-${scale}`}
-          note="Median wall latency split into datastore query, JSON deserialize, and API-route/network remainder — the split-timing methodology that stops fast serde from masking real DB latency."
+          exportName={`timing-${queryType}-${scale}${timingServerOnly ? '-server' : ''}`}
+          note={
+            <>
+              Median wall latency split into datastore query, JSON deserialize, and API-route/network
+              remainder — the split-timing methodology that stops fast serde from masking real DB latency.{' '}
+              {timingServerOnly
+                ? 'Showing server-side compute only (db + deserialize); the ~6.5 s payload/transfer floor is dropped and the axis rescaled.'
+                : 'The remainder is dominated by the ~22 MB payload transfer to an out-of-zone client.'}{' '}
+              <button
+                style={{ fontSize: 11, marginLeft: 4, cursor: 'pointer' }}
+                onClick={() => setTimingServerOnly((v) => !v)}
+              >
+                {timingServerOnly ? 'show full wall (incl. network)' : 'show server compute only (db + deserialize)'}
+              </button>
+            </>
+          }
           legend={
             <Legend
               items={[
                 { label: 'db query', color: SEGMENT_COLORS.db },
                 { label: 'deserialize', color: SEGMENT_COLORS.deserialize },
-                { label: 'route + network', color: SEGMENT_COLORS.remainder },
+                ...(timingServerOnly
+                  ? []
+                  : [{ label: 'route + network', color: SEGMENT_COLORS.remainder }]),
               ]}
             />
           }
         >
-          <StackedTimingBars rows={timing} title={`${queryType} · ${scale}`} />
+          <ResponsiveChart height={380} render={(w) => (
+            <StackedTimingBars
+              rows={timing}
+              width={w}
+              height={380}
+              includeRemainder={!timingServerOnly}
+              title={`${queryType} · ${scale}${timingServerOnly ? ' · server compute' : ''}`}
+            />
+          )} />
         </FigurePanel>
 
         <FigurePanel
@@ -300,7 +330,9 @@ export function BenchmarkView({ data, source }: { data: BenchmarkData; source: '
             </>
           }
         >
-          <SaturationCurveChart curves={curves} metric={satMetric} title={`${scale} · ${schemaWidth}`} />
+          <ResponsiveChart height={400} render={(w) => (
+            <SaturationCurveChart curves={curves} width={w} height={400} metric={satMetric} title={`${scale} · ${schemaWidth}`} />
+          )} />
         </FigurePanel>
 
         <FigurePanel
@@ -328,14 +360,18 @@ export function BenchmarkView({ data, source }: { data: BenchmarkData; source: '
           exportName={`cacheable-${scale}`}
           note="gcs-cache O(1) lookup vs database gene-view latency."
         >
-          <BoxPlot boxes={cacheableBoxes} title="gene-view · cacheable" labelOf={armLabel} />
+          <ResponsiveChart height={380} render={(w) => (
+            <BoxPlot boxes={cacheableBoxes} width={w} height={380} title="gene-view · cacheable" labelOf={armLabel} />
+          )} />
         </FigurePanel>
         <FigurePanel
           title="Uncacheable (Tail)"
           exportName={`uncacheable-${scale}`}
           note="Region/search/variant-by-id. gcs-cache here == its hail-gcs fallback — NOT a DB win."
         >
-          <BoxPlot boxes={uncacheableBoxes} title="region · uncacheable" labelOf={armLabel} />
+          <ResponsiveChart height={380} render={(w) => (
+            <BoxPlot boxes={uncacheableBoxes} width={w} height={380} title="region · uncacheable" labelOf={armLabel} />
+          )} />
         </FigurePanel>
       </Grid>
       <Note>
@@ -366,7 +402,9 @@ export function BenchmarkView({ data, source }: { data: BenchmarkData; source: '
             />
           }
         >
-          <EndToEndBars bars={e2e} title={`end-to-end · ${scale}`} />
+          <ResponsiveChart height={400} render={(w) => (
+            <EndToEndBars bars={e2e} width={w} height={400} title={`end-to-end · ${scale}`} />
+          )} />
         </FigurePanel>
       </Grid>
 
@@ -470,7 +508,12 @@ export default function Benchmark() {
       active = false;
     };
   }, []);
-  // render the fixture immediately on first paint; swap to live when it loads
+  // render the fixture immediately on first paint; swap to live when it loads.
+  // `key` forces a remount when the source flips fixture→live so the control
+  // defaults (scale/width/cache) are recomputed from the live data — otherwise
+  // the once-only useState initializer can pin `scale` to a value (e.g.
+  // 'subset', present in the fixture) that the live store doesn't contain,
+  // filtering every panel to empty.
   const view = state ?? { data: sampleData, source: 'fixture' as const };
-  return <BenchmarkView data={view.data} source={view.source} />;
+  return <BenchmarkView key={view.source} data={view.data} source={view.source} />;
 }

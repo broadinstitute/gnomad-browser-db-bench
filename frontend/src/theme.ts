@@ -9,7 +9,8 @@ export const ARM_ORDER: string[] = [
   'es',
   'clickhouse',
   'duckdb',
-  'postgres',
+  'postgres-json',
+  'postgres-typed',
   'hail-gcs',
   'tiered-cds',
   'tiered-genebody',
@@ -38,7 +39,8 @@ const ARM_COLORS: Record<string, string> = {
   es: '#6b7280', // baseline — deliberately neutral
   clickhouse: '#f59e0b',
   duckdb: '#fcd34d',
-  postgres: '#3b82f6',
+  'postgres-json': '#3b82f6',
+  'postgres-typed': '#1d4ed8',
   'hail-gcs': '#10b981',
   'tiered-cds': '#8b5cf6',
   'tiered-genebody': '#a78bfa',
@@ -83,7 +85,11 @@ export function fmtMs(v: number | null | undefined): string {
   if (v == null || Number.isNaN(v)) return '—';
   if (v < 1) return `${v.toFixed(2)} ms`;
   if (v < 100) return `${v.toFixed(1)} ms`;
-  return `${Math.round(v)} ms`;
+  if (v < 1000) return `${Math.round(v)} ms`;
+  // ≥ 1 s: render in seconds so axis tick labels stay narrow (e.g. "70 s"
+  // instead of "70000 ms") and don't collide with the rotated axis title.
+  if (v < 10000) return `${(v / 1000).toFixed(1)} s`;
+  return `${Math.round(v / 1000)} s`;
 }
 
 export function fmtBytes(v: number | null | undefined): string {

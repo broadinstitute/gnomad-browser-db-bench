@@ -15,7 +15,8 @@ import { AxisBottom, AxisLeft } from '@visx/axis';
 import { Group } from '@visx/group';
 import type { EndToEndBar } from '../data/selectors.ts';
 import { COLORS, SEGMENT_COLORS, fmtMs } from '../theme.ts';
-import { MARGIN, niceLinearDomain, shortArm } from './chartUtils.ts';
+import { MARGIN, LABEL_OFFSET, niceLinearDomain, shortArm } from './chartUtils.ts';
+import { EmptyChart } from './EmptyChart.tsx';
 
 export interface EndToEndBarsProps {
   bars: EndToEndBar[];
@@ -27,6 +28,9 @@ export interface EndToEndBarsProps {
 export function EndToEndBars({ bars, width = 680, height = 380, title }: EndToEndBarsProps) {
   const innerW = width - MARGIN.left - MARGIN.right;
   const innerH = height - MARGIN.top - MARGIN.bottom;
+
+  if (bars.length === 0)
+    return <EmptyChart width={width} height={height} title={title} label="No axis-2 / axis-3 runs yet." />;
 
   const labels = bars.map((b) => `${shortArm(b.arm)}·${b.queryType}`);
   const x = scaleBand<string>({ domain: labels, range: [0, innerW], padding: 0.3 });
@@ -54,6 +58,7 @@ export function EndToEndBars({ bars, width = 680, height = 380, title }: EndToEn
           tickStroke={COLORS.axis}
           tickLabelProps={() => ({ fontSize: 10, fill: COLORS.subtle, dx: -4, dy: 3, textAnchor: 'end' })}
           label="per-query latency"
+          labelOffset={LABEL_OFFSET}
           labelProps={{ fontSize: 11, fill: COLORS.subtle }}
         />
         {bars.map((b, i) => {

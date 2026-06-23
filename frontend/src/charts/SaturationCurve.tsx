@@ -11,7 +11,8 @@ import { Group } from '@visx/group';
 import { LinePath } from '@visx/shape';
 import type { SaturationCurve as Curve } from '../data/selectors.ts';
 import { armColor, COLORS, fmtMs } from '../theme.ts';
-import { MARGIN, niceLogDomain, shortArm } from './chartUtils.ts';
+import { MARGIN, LABEL_OFFSET, niceLogDomain, shortArm } from './chartUtils.ts';
+import { EmptyChart } from './EmptyChart.tsx';
 
 export interface SaturationCurveProps {
   curves: Curve[];
@@ -37,6 +38,7 @@ export function SaturationCurveChart({
 
   const xVals = curves.flatMap((c) => c.points.map((p) => p.targetConcurrency));
   const yVals = curves.flatMap((c) => c.points.map(yOf).filter((v): v is number => v != null));
+  if (yVals.length === 0) return <EmptyChart width={width} height={height} title={title} />;
   const x = scaleLog<number>({ domain: niceLogDomain(xVals, 1.2), range: [0, innerW] });
   const y = scaleLog<number>({ domain: niceLogDomain(yVals), range: [innerH, 0] });
 
@@ -56,6 +58,7 @@ export function SaturationCurveChart({
           tickStroke={COLORS.axis}
           tickLabelProps={() => ({ fontSize: 10, fill: COLORS.subtle, dx: -4, dy: 3, textAnchor: 'end' })}
           label={metric === 'p95' ? 'p95 latency (log)' : 'throughput (log)'}
+          labelOffset={LABEL_OFFSET}
           labelProps={{ fontSize: 11, fill: COLORS.subtle }}
         />
         <AxisBottom

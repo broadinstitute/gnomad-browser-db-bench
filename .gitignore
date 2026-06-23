@@ -7,5 +7,9 @@
 *.tfstate
 *.tfstate.*
 results/*.sqlite
+results/*.sqlite-shm
+results/*.sqlite-wal
 results/*.parquet
+results/*.bak
+results/*.log
 .DS_Store

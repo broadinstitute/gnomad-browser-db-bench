@@ -11,23 +11,42 @@ import { AxisBottom, AxisLeft } from '@visx/axis';
 import { Group } from '@visx/group';
 import type { TimingSegments } from '../data/selectors.ts';
 import { COLORS, SEGMENT_COLORS, fmtMs } from '../theme.ts';
-import { MARGIN, niceLinearDomain, shortArm } from './chartUtils.ts';
+import { MARGIN, LABEL_OFFSET, niceLinearDomain, shortArm } from './chartUtils.ts';
+import { EmptyChart } from './EmptyChart.tsx';
 
 export interface StackedTimingBarsProps {
   rows: TimingSegments[];
   width?: number;
   height?: number;
   title?: string;
+  /**
+   * When false, the route+network remainder is dropped so the bars (and the
+   * y-axis) show only server-side compute (db + deserialize) — the ~6.5 s
+   * payload/transfer floor no longer dwarfs the real datastore cost.
+   */
+  includeRemainder?: boolean;
 }
 
-export function StackedTimingBars({ rows, width = 640, height = 360, title }: StackedTimingBarsProps) {
+export function StackedTimingBars({
+  rows,
+  width = 640,
+  height = 360,
+  title,
+  includeRemainder = true,
+}: StackedTimingBarsProps) {
   const innerW = width - MARGIN.left - MARGIN.right;
   const innerH = height - MARGIN.top - MARGIN.bottom;
+
+  if (rows.length === 0) return <EmptyChart width={width} height={height} title={title} />;
+
+  // total a bar sums to: wall (all 3 segments) or server-only (db + deserialize)
+  const totalOf = (r: { db: number; deserialize: number; total: number }) =>
+    includeRemainder ? r.total : r.db + r.deserialize;
 
   const labels = rows.map((r) => shortArm(r.arm));
   const x = scaleBand<string>({ domain: labels, range: [0, innerW], padding: 0.3 });
   const y = scaleLinear<number>({
-    domain: niceLinearDomain(rows.map((r) => r.total)),
+    domain: niceLinearDomain(rows.map(totalOf)),
     range: [innerH, 0],
   });
   const bw = Math.min(x.bandwidth(), 56);
@@ -48,6 +67,7 @@ export function StackedTimingBars({ rows, width = 640, height = 360, title }: St
           tickStroke={COLORS.axis}
           tickLabelProps={() => ({ fontSize: 10, fill: COLORS.subtle, dx: -4, dy: 3, textAnchor: 'end' })}
           label="median latency"
+          labelOffset={LABEL_OFFSET}
           labelProps={{ fontSize: 11, fill: COLORS.subtle }}
         />
         {rows.map((r) => {
@@ -56,7 +76,7 @@ export function StackedTimingBars({ rows, width = 640, height = 360, title }: St
           const segs: Array<{ v: number; c: string }> = [
             { v: r.db, c: SEGMENT_COLORS.db },
             { v: r.deserialize, c: SEGMENT_COLORS.deserialize },
-            { v: r.remainder, c: SEGMENT_COLORS.remainder },
+            ...(includeRemainder ? [{ v: r.remainder, c: SEGMENT_COLORS.remainder }] : []),
           ];
           let acc = 0;
           return (
@@ -76,8 +96,8 @@ export function StackedTimingBars({ rows, width = 640, height = 360, title }: St
                   />
                 );
               })}
-              <text x={left + bw / 2} y={y(r.total) - 4} fontSize={9} fill={COLORS.ink} textAnchor="middle">
-                {fmtMs(r.total)}
+              <text x={left + bw / 2} y={y(totalOf(r)) - 4} fontSize={9} fill={COLORS.ink} textAnchor="middle">
+                {fmtMs(totalOf(r))}
               </text>
             </Group>
           );

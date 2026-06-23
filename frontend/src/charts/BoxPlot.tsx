@@ -16,7 +16,8 @@ import { AxisBottom, AxisLeft } from '@visx/axis';
 import { Group } from '@visx/group';
 import type { ArmBox } from '../data/selectors.ts';
 import { armColor, COLORS, fmtMs } from '../theme.ts';
-import { MARGIN, niceLogDomain, shortArm } from './chartUtils.ts';
+import { MARGIN, LABEL_OFFSET, niceLogDomain, shortArm } from './chartUtils.ts';
+import { EmptyChart } from './EmptyChart.tsx';
 
 export interface BoxPlotProps {
   boxes: ArmBox[];
@@ -30,6 +31,8 @@ export interface BoxPlotProps {
 export function BoxPlot({ boxes, width = 640, height = 360, title, labelOf }: BoxPlotProps) {
   const innerW = width - MARGIN.left - MARGIN.right;
   const innerH = height - MARGIN.top - MARGIN.bottom;
+
+  if (boxes.length === 0) return <EmptyChart width={width} height={height} title={title} />;
 
   const labels = boxes.map((b, i) => labelOf?.(b) ?? `${shortArm(b.arm)}#${i}`);
   const x = scaleBand<string>({
@@ -61,6 +64,7 @@ export function BoxPlot({ boxes, width = 640, height = 360, title, labelOf }: Bo
           tickStroke={COLORS.axis}
           tickLabelProps={() => ({ fontSize: 10, fill: COLORS.subtle, dx: -4, dy: 3, textAnchor: 'end' })}
           label="latency (log)"
+          labelOffset={LABEL_OFFSET}
           labelProps={{ fontSize: 11, fill: COLORS.subtle }}
         />
         {boxes.map((b, i) => {

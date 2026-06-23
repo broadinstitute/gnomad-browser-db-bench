@@ -1,6 +1,11 @@
 /** Small shared helpers for the SVG figures (SSR-safe, no DOM access). */
 
-export const MARGIN = { top: 24, right: 24, bottom: 64, left: 64 };
+// left is generous so the rotated y-axis title clears the numeric tick labels
+// (see LABEL_OFFSET, used by every AxisLeft).
+export const MARGIN = { top: 24, right: 28, bottom: 64, left: 92 };
+
+/** Distance from the axis to the rotated AxisLeft title — kept > tick-label width. */
+export const LABEL_OFFSET = 52;
 
 /** A log-friendly [min,max] domain padded to clean powers, guarding against ≤0. */
 export function niceLogDomain(values: number[], padFactor = 1.4): [number, number] {
