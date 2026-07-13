@@ -182,6 +182,43 @@ variable "api_image" {
   default     = "us-docker.pkg.dev/gnomadev/gnomad/gnomad-bench-api:latest"
 }
 
+variable "api_arms" {
+  description = <<-EOT
+    One Cloud Run service is templated per entry (see cloudrun.tf). Key = the
+    runner arm name (benchmark/run.ts DEFAULT_ARMS + postgres-typed); value = the
+    config basename under gs://<export_bucket>/config/<value>.toml that the
+    service is launched against (`backend --config /mnt/cfg/config/<value>.toml`).
+    Each service reads the SAME image; only the --config arg differs. This is the
+    "N per-arm services, no redeploy" topology (replaces reconfiguring one service
+    per arm) so the sweep can hit every arm in parallel.
+  EOT
+  type        = map(string)
+  default = {
+    es              = "es"
+    clickhouse      = "clickhouse"
+    duckdb          = "duckdb"
+    postgres-json   = "postgres"
+    postgres-typed  = "postgres-typed"
+    hail-gcs        = "hail-gcs"
+    tiered-cds      = "tiered-cds"
+    tiered-genebody = "tiered-genebody"
+    gcs-cache-mem   = "gcs-cache"
+    gcs-cache-file  = "gcs-cache-file"
+    gcs-cache-lazy  = "gcs-cache-lazy"
+  }
+}
+
+variable "api_startup_probe_seconds" {
+  description = <<-EOT
+    TCP startup-probe period/timeout (seconds) for the API services. The
+    gcs-cache-mem arm preloads every {gene_id}.json blob into RAM before it binds
+    the port, so the probe must tolerate a slow first listen; a uniform generous
+    value is harmless for the fast arms (it only delays failure detection).
+  EOT
+  type        = number
+  default     = 240
+}
+
 variable "api_port" {
   description = "Port the API container listens on (passed as both container_port and $PORT)."
   type        = number

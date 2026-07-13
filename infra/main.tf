@@ -328,85 +328,10 @@ resource "google_compute_instance_group_manager" "ingest" {
 }
 
 # ---------------------------------------------------------------------------
-# Cloud Run — shared Rust API. Reaches DB VMs over the VPC (private egress).
+# Cloud Run — one shared-Rust-API service PER ARM (see cloudrun.tf). Reaches the
+# DB VMs over the VPC (private egress). Split out of this file so the per-arm
+# for_each, its gcsfuse mount, and the moved blocks live together.
 # ---------------------------------------------------------------------------
-
-resource "google_cloud_run_v2_service" "api" {
-  name                = "gnomad-bench-api"
-  location            = var.region
-  project             = var.project
-  deletion_protection = false
-
-  template {
-    service_account = google_service_account.bench.email
-
-    scaling {
-      min_instance_count = 0
-      max_instance_count = var.api_max_instances
-    }
-
-    vpc_access {
-      network_interfaces {
-        network    = google_compute_network.bench.name
-        subnetwork = google_compute_subnetwork.bench.name
-      }
-      egress = "PRIVATE_RANGES_ONLY"
-    }
-
-    containers {
-      image = var.api_image
-
-      ports {
-        container_port = var.api_port
-      }
-
-      # Backend selection + DB connection are supplied at runtime (Phase 4/5),
-      # not baked in here. No secrets in Terraform.
-      env {
-        name  = "RUST_LOG"
-        value = "info"
-      }
-
-      # genohype-core caches Hail index files under dirs::cache_dir() (=$XDG_CACHE_HOME
-      # or $HOME/.cache). Cloud Run's root FS is read-only except /tmp, so point the
-      # cache at /tmp (writable tmpfs) or Hail-GCS index seeks fail with EACCES.
-      env {
-        name  = "XDG_CACHE_HOME"
-        value = "/tmp/cache"
-      }
-
-      # Do NOT set a PORT env: Cloud Run reserves it and injects
-      # PORT=container_port automatically. The backend reads $PORT (else 3000),
-      # so configuring container_port (var.api_port) is sufficient.
-
-      resources {
-        limits = {
-          cpu    = var.api_cpu
-          memory = var.api_memory
-        }
-      }
-    }
-  }
-}
-
-# The benchmark runner (same-zone) invokes the API as the bench SA.
-resource "google_cloud_run_v2_service_iam_member" "api_runner" {
-  name     = google_cloud_run_v2_service.api.name
-  location = google_cloud_run_v2_service.api.location
-  project  = google_cloud_run_v2_service.api.project
-  role     = "roles/run.invoker"
-  member   = "serviceAccount:${google_service_account.bench.email}"
-}
-
-# Optional public invoker (off by default).
-resource "google_cloud_run_v2_service_iam_member" "api_public" {
-  count    = var.api_allow_public ? 1 : 0
-  name     = google_cloud_run_v2_service.api.name
-  location = google_cloud_run_v2_service.api.location
-  project  = google_cloud_run_v2_service.api.project
-  role     = "roles/run.invoker"
-  member   = "allUsers"
-}
 
 # ---------------------------------------------------------------------------
 # Outputs
@@ -432,10 +357,8 @@ output "ingest_mig" {
   value       = google_compute_instance_group_manager.ingest.name
 }
 
-output "api_uri" {
-  description = "Cloud Run API URL."
-  value       = google_cloud_run_v2_service.api.uri
-}
+# api_uris (the per-arm Cloud Run URLs) is defined in cloudrun.tf alongside the
+# services it maps over.
 
 output "data_bucket_url" {
   description = "Private intermediates / pool-ops bucket."
