@@ -27,6 +27,22 @@
 # `gcloud auth print-identity-token` (--auth-gcloud).
 set -uo pipefail
 
+# DEPRECATED — superseded by scripts/bench.sh.
+#
+# This script drives the OLD single-service topology: it reconfigures ONE
+# `gnomad-bench-api` Cloud Run service per arm. infra/cloudrun.tf now templates
+# one service PER ARM (gnomad-bench-api-<arm>), and the first `terraform apply`
+# DESTROYS `gnomad-bench-api` — after which this script's `services describe
+# gnomad-bench-api` fails. Use `scripts/bench.sh sweep` instead (reads per-arm
+# URLs from `terraform output api_uris`; no redeploy between arms). Kept for
+# reference / pre-migration substrates only.
+if [[ -z "${SMOKE_SWEEP_I_KNOW_ITS_DEPRECATED:-}" ]]; then
+  echo "smoke-sweep.sh is DEPRECATED — use 'scripts/bench.sh sweep' (per-arm services)." >&2
+  echo "To run it anyway against a legacy single-service substrate:" >&2
+  echo "  SMOKE_SWEEP_I_KNOW_ITS_DEPRECATED=1 $0" >&2
+  exit 2
+fi
+
 PROJECT="${PROJECT:-gnomadev}"
 REGION="${REGION:-us-east1}"
 SERVICE="${SERVICE:-gnomad-bench-api}"
