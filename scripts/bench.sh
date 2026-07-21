@@ -245,7 +245,12 @@ cmd_e2e() {
       --load) do_load=1; shift ;;
       --down) do_down=1; shift ;;
       --no-build) up_extra+=(--no-build); shift ;;
-      --i-understand-full-cost) full_ack=1; up_extra+=(--i-understand-full-cost); shift ;;
+      --i-understand-full-cost)
+        full_ack=1
+        up_extra+=(--i-understand-full-cost)
+        sweep_extra+=(--i-understand-full-cost)
+        shift
+        ;;
       --arms) sweep_extra+=(--arms "${2:?--arms needs a value}"); shift 2 ;;
       --arms=*) sweep_extra+=("$1"); shift ;;
       *) die "e2e: unknown arg '$1'";;

@@ -190,7 +190,8 @@ variable "api_arms" {
     service is launched against (`backend --config /mnt/cfg/config/<value>.toml`).
     Each service reads the SAME image; only the --config arg differs. This is the
     "N per-arm services, no redeploy" topology (replaces reconfiguring one service
-    per arm) so the sweep can hit every arm in parallel.
+    per arm). Services coexist, but scripts/bench.sh times them serially to avoid
+    interference between configurations that share a datastore.
   EOT
   type        = map(string)
   default = {
