@@ -1,0 +1,63 @@
+name: Bug report
+description: Report a reproducible problem in the runner, results contract, dashboard, or infrastructure code
+title: "bug: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Do not include credentials, private endpoints, cloud state, or individual-level genomic data.
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Affected surface
+      options:
+        - Workload runner or local mock API
+        - SQLite schema or results exporter
+        - Dashboard or figure export
+        - Workload definition
+        - Terraform or operator script
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Provide the smallest command and synthetic or explicitly public fixture needed to reproduce the problem. Do not run paid infrastructure just for this report.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and relevant logs
+      description: Redact tokens, signed URLs, projects, buckets, private endpoints, and sensitive data.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment and revisions
+      description: OS, architecture, Node/npm versions, benchmark commit, and API/image revision if applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: interpretation
+    attributes:
+      label: Result or methodology impact
+      description: Could this change recorded values, validity gates, figures, or comparative interpretation?
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Submission checks
+      options:
+        - label: I have removed credentials, private infrastructure details, and sensitive or individual-level genomic data.
+          required: true
+        - label: I agree to follow the Broad Institute Code of Conduct.
+          required: true

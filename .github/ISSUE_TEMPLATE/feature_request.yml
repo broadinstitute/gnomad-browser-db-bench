@@ -1,0 +1,46 @@
+name: Feature or methodology request
+description: Propose a benchmark, dashboard, workload, infrastructure, or documentation improvement
+title: "proposal: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Scientific or engineering problem
+      description: Describe the decision or user need before proposing an implementation.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Identify affected runner, schema, workload, backend configuration, dashboard, or infrastructure surfaces.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence and alternatives
+      description: Link public methods, data, standards, examples, or prior discussion and note alternatives considered.
+  - type: textarea
+    id: validation
+    attributes:
+      label: Acceptance criteria
+      description: State the deterministic tests and observable behavior that would show this is complete.
+    validations:
+      required: true
+  - type: textarea
+    id: gates
+    attributes:
+      label: Cost, data, and interpretation gates
+      description: Note any paid run, cloud permission, result publication, or comparative interpretation that would require separate human approval.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Submission checks
+      options:
+        - label: This request does not include credentials, private infrastructure details, or sensitive or individual-level genomic data.
+          required: true
+        - label: I agree to follow the Broad Institute Code of Conduct.
+          required: true

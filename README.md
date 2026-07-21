@@ -154,8 +154,13 @@ equivalence-oracle passes, representative workload review, subset-scale
 validation, high-concurrency checks, and explicit review of any comparative
 interpretation before publication.
 
-## License and conduct
+## Contributing, conduct, and license
 
-Participation is governed by the
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for clean-checkout setup, extension
+paths, result-publication requirements, and review expectations. Participation
+is governed by the
 [Broad Institute Code of Conduct](https://github.com/broadinstitute/.github/blob/main/CODE_OF_CONDUCT.md).
+Repository administrators can review the non-automated
+[GitHub settings checklist](docs/github-settings.md).
+
 This project is licensed under the [MIT License](LICENSE).
