@@ -1,6 +1,6 @@
 {
-  "exportedAt": "2026-06-19T02:09:39.761Z",
-  "dbPath": "/Users/msolomon/code/genohype-eco/gnomad-bench/frontend/src/fixtures/bench.sqlite",
+  "exportedAt": "2026-06-18T00:00:00.000Z",
+  "dbPath": "synthetic://frontend-fixture",
   "runs": [
     {
       "id": "fixture0:es:bm:off:c1:axis1",

@@ -71,7 +71,11 @@ interface RawRequest {
 }
 
 /** Build the full dashboard snapshot from an open results DB. Pure (no I/O out). */
-export function buildBenchmarkData(db: DatabaseSync, dbPath: string): BenchmarkData {
+export function buildBenchmarkData(
+  db: DatabaseSync,
+  dbPath: string,
+  exportedAt = new Date().toISOString(),
+): BenchmarkData {
   // 1) raw measured requests, grouped per run for overall + per (run,type) boxes.
   const requests = db
     .prepare(
@@ -194,7 +198,7 @@ export function buildBenchmarkData(db: DatabaseSync, dbPath: string): BenchmarkD
   }
 
   return {
-    exportedAt: new Date().toISOString(),
+    exportedAt,
     dbPath,
     runs,
     latency,

@@ -266,7 +266,13 @@ if (isMain()) {
   rmSync(dbPath, { force: true });
   const db = new DatabaseSync(dbPath);
   buildFixture(db);
-  const data = buildBenchmarkData(db, dbPath);
+  // Keep committed fixture metadata machine-independent and byte-reproducible.
+  // This URI is a label, not a real benchmark results path.
+  const data = buildBenchmarkData(
+    db,
+    'synthetic://frontend-fixture',
+    '2026-06-18T00:00:00.000Z',
+  );
   db.close();
   const samplePath = resolve(dir, 'sample.json');
   writeFileSync(samplePath, JSON.stringify(data, null, 2));
