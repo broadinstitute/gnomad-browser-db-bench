@@ -17,18 +17,21 @@ Runtime: Node ≥ 22.5 (uses the built-in `node:sqlite` + global `fetch`; **no
 native deps**). TypeScript is type-checked with `tsc` and run via Node's
 strip-types mode.
 
-## Build-first scope (this phase)
+## Validation and execution status
 
-Per the execution plan, everything is **built and validated against synthetic
-local fixtures only** — no cloud, no real gnomAD data, no timed runs. The real
-timed benchmark is a single human-gated final pass (below). What's deferred is
-explicitly called out under *Execution (final pass)* and *Deferred acceptance*.
+The runner and its SQLite contract are implemented and validated against
+synthetic local fixtures without cloud access. A preliminary smoke-scale cloud
+execution has also exercised the configured server arms, but it did not run all
+cold-cache and equivalence-oracle gates and is not a production comparison. No
+reviewed real-result artifact is currently committed. Subset/full execution,
+high-concurrency validation, axis-2 production comparison, and real axis-3
+browser measurements remain deferred.
 
 ### Validate locally (no infra)
 
 ```bash
 cd benchmark
-npm install          # typescript + @types/node (dev only)
+npm ci               # exact versions from package-lock.json
 npm run typecheck    # tsc --noEmit, clean
 npm run selftest     # spins up the mock API + a temp SQLite, asserts every acceptance check
 ```
@@ -74,7 +77,7 @@ SQLite schema.
 - **DoE staging.** `smoke → subset → full`. Subset runs the full factorial
   (arms × widths × caches × concurrencies). `full` runs only the headline
   (`browser-minimal × off`) + targeted cells (`minimal × on`, and full-width×off
-  for `es`/`postgres`) — see `fullScaleCells()`.
+  for `es`/`postgres-json`) — see `fullScaleCells()`.
 
 ## SQLite results contract (read by Phase 6 + 7)
 
@@ -100,11 +103,14 @@ These cannot pass with fixtures and are verified in the final pass:
 - **Axis-2 non-impact** confirmation against live prod + a real in-zone GCS blob.
 - **Real figures / row-count reconciliation** (owned by Phase 4 + Phase 6).
 
-## Execution (final pass)
+## Cloud execution (human-gated)
 
-> Deferred until all phases (1–7) are built and synthetic validation is green.
-> Requires real GCP infra (Phase 3 `terraform apply`) and loaded DBs (Phase 4
-> ingest). Run from a VM/Cloud-Shell **in the benchmark's zone** as the bench SA.
+The cloud path has been exercised at preliminary smoke scale, but the final
+validity campaign remains deferred. It requires billable GCP infrastructure,
+loaded database arms, appropriate IAM, and the public neighboring Browser Lite,
+Genohype, and fastVEP checkouts used by `scripts/build-api-image.sh`. Run timed
+measurements from the benchmark zone and review the Terraform plan and cost
+before every apply.
 
 ### HUMAN GATE — validity sign-off (STOP before any FULL-scale run)
 
@@ -113,9 +119,10 @@ Before promoting subset → full, a human must sign off that:
 1. **The cold protocol is legitimate** — `cold_assert_pass = 1` across the
    subset's single-concurrency cells (cold genuinely beats warm; no silently-warm
    arm).
-2. **The workload is representative** — `workloads/*.json` seeds are replaced with
-   real gnomAD gene/variant/region lists weighted to prod access patterns
-   (incl. a large gene for the tail), not the placeholder seeds shipped here.
+2. **The workload is representative** — review every `workloads/*.json` seed and
+   weight against the intended access pattern. The smoke workload uses inputs
+   verified in its loaded interval; the larger workloads remain representative
+   placeholders and need explicit review, including a large-gene tail case.
 3. **The axis-2 comparison is fair and non-impacting** — concurrency ≤ 5,
    transfer time subtracted, and the Rust-vs-Node API-layer confound is stated in
    the writeup. Confirm prod was not measurably impacted.
@@ -124,33 +131,40 @@ Before promoting subset → full, a human must sign off that:
 
 ### Staged commands
 
+The supported deployment driver reads the per-arm URL map from Terraform and
+times arms serially so shared databases are not benchmarked concurrently.
+
 ```bash
-cd benchmark
-API=$(cd ../infra && terraform output -raw api_uri)
+# 1) Cheapest infrastructure/API/runner check on the ~1 Mb smoke interval.
+# This default path does not load data, tear down VMs, execute cold-cache SSH,
+# or run the equivalence oracle.
+scripts/bench.sh e2e --scale smoke
 
-# 1) Smoke — cheapest end-to-end harness check on a ~1 Mb region.
-npm run run -- --scale smoke --api "$API" --execute \
-  --db ../results/bench.sqlite
+# 2) After explicit subset provisioning/ingest, run the larger matrix and real
+# cold-cache commands. Environment variables set the sweep dimensions.
+WIDTHS=browser-minimal,full \
+CACHES=off,on \
+CONCURRENCY=1,10,50,100,250 \
+WARMUP=10 MEASURE=100 \
+scripts/bench.sh sweep --scale subset --execute
 
-# 2) Subset — full factorial on chr21+chr22 (surfaces width×cache×backend).
-npm run run -- --scale subset --api "$API" --execute \
-  --arms es,clickhouse,duckdb,postgres,hail-gcs,tiered-cds,tiered-genebody,gcs-cache-mem,gcs-cache-file,gcs-cache-lazy \
-  --widths browser-minimal,full --caches off,on \
-  --concurrency 1,10,50,100,250 --db ../results/bench.sqlite
+# --- HUMAN GATE: validity sign-off (above) before full scale ---
 
-# --- HUMAN GATE: validity sign-off (above) before the next command ---
-
-# 3) Full — headline publication run (gated).
-npm run run -- --scale full --i-understand-full-cost --api "$API" --execute \
-  --db ../results/bench.sqlite
-
-# 4) Axis 2 (live prod) — low concurrency, transfer-subtracted, non-impacting.
-PROD_GRAPHQL=https://gnomad.broadinstitute.org/api
-GCS_BLOB=https://storage.googleapis.com/gnomad-bench-export/calib/10mb.bin
-npm run run -- --scale subset --api "$API" --execute --axis2 \
-  --prod-url "$PROD_GRAPHQL" --bandwidth-url "$GCS_BLOB" \
-  --axis2-concurrency 1,3,5 --db ../results/bench.sqlite
+# 3) Full profile. Both provisioning and runner execution require the cost ack.
+scripts/bench.sh up --scale full --i-understand-full-cost
+WIDTHS=browser-minimal CACHES=off CONCURRENCY=1,10,50,100,250 \
+WARMUP=10 MEASURE=100 \
+scripts/bench.sh sweep --scale full --i-understand-full-cost --execute
+scripts/bench.sh export --scale full
 ```
+
+`scripts/bench.sh sweep` currently supplies `--no-oracle`; therefore these
+commands do **not** by themselves satisfy the equivalence-oracle gate. Run and
+record the corresponding Browser Lite backend oracle tests at the exact API
+revision before treating a cell as valid. Integrating that cross-repository
+check into the one-shot driver remains unfinished. Axis-2 production traffic
+and real axis-3 browser/GCS execution are separate, low-impact human-gated runs;
+they are not part of the ordinary `e2e` command.
 
 ### Post-run acceptance checks
 

@@ -9,8 +9,9 @@ Query-mix definitions driving the benchmark, weighted to production gnomAD-brows
 - `search` — gene/variant text/prefix search
 - `coverage` — coverage track over a region
 
-Query inputs (gene IDs, variant IDs, regions) are seeded from real gnomAD lists so the workload is
-representative.
+The smoke inputs were verified against the loaded chr21 interval. The subset and full inputs are
+representative harness seeds, not a validated sample of production traffic; they require explicit
+review before a comparative run.
 
 ## Format (Phase 5)
 
@@ -34,7 +35,6 @@ One JSON file per scale: `smoke.json`, `subset.json`, `full.json`. The Phase 5 r
 no RNG). Entry fields map to the API contract: `gene-view → /api/gene/:id/variants` (cacheable),
 `region-100kb → /api/region/:region`, `variant-by-id → /api/variant/:id`, `search → /api/search?q=`.
 
-**The shipped seeds are representative placeholders for harness validation.** The final execution
-pass (see `docs/phase5-runner.md`) replaces them with real gnomAD lists weighted to prod access
-patterns, including a large gene for the tail. `coverage` is listed above but has no endpoint in the
-current API and is omitted from the runner until one exists.
+Before subset/full execution, replace or approve the larger-scale seeds using documented public
+inputs and a reviewed access-pattern rationale, including a large-gene tail case. `coverage` is
+listed above but has no endpoint in the current API and is omitted from the runner until one exists.

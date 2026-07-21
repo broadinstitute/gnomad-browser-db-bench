@@ -5,7 +5,7 @@ SQLite results store via a JSON snapshot. See `../docs/phase6-dashboard.md` for
 the figure list, cross-phase contracts, and the final-pass execution steps.
 
 ```bash
-npm install
+npm ci
 npm run make-fixture    # synthetic fixture → src/fixtures/{bench.sqlite,sample.json}
 npm run selftest        # acceptance checks (numbers==DB, renders, export)
 npm run typecheck       # tsc (app + node)

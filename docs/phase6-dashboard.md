@@ -53,14 +53,16 @@ figures, each exportable to SVG/PDF.
    `wasm_init_ms`) are consumed by the End-to-End figure exactly as Phase-7's
    Playwright harness writes them (`tier='client-wasm'`).
 
-## Build & synthetic validation (done — no real data/infra)
+## Build and synthetic validation
 
-All validated against a **synthetic local fixture** (`make-fixture.ts` applies the
-real `benchmark/schema.sql` and inserts deterministic axis-1/2/3 runs + footprints):
+The dashboard implementation is validated against a **synthetic local fixture**
+(`make-fixture.ts` applies the real `benchmark/schema.sql` and inserts
+deterministic axis-1/2/3 runs + footprints). These checks validate code and data
+contracts, not datastore performance:
 
 ```bash
 cd frontend
-npm install                       # @visx, react 19, styled-components, jspdf, tsx
+npm ci                            # exact versions from package-lock.json
 npm run make-fixture              # build src/fixtures/{bench.sqlite,sample.json}
 npm run selftest                  # acceptance: numbers==DB, renders, export works
 npm run typecheck                 # tsc clean (app + node configs)
@@ -74,11 +76,12 @@ bifurcation splits by the runner's `query_class`; `BenchmarkView` renders under
 `react-dom/server` with no error and a DB-derived median appears in the rendered
 figure markup; and SVG export of a real rendered figure is a valid standalone SVG.
 
-## Execution (final pass)
+## Real-result review path
 
-Deferred to the single end-to-end pass after all phases are built — this needs the
-**real Phase-5 results DB** produced by timed runs against deployed infra, which
-this build does not perform.
+A preliminary smoke-scale results database exists outside version control, but
+no reviewed real-result snapshot is currently committed. Larger-scale validity
+runs and final figure approval remain deferred. To inspect any real database,
+use the same export path below and keep the synthetic fallback clearly distinct.
 
 1. **Point the dashboard at the live results store** and regenerate the snapshot:
    ```bash
