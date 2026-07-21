@@ -2,8 +2,21 @@
   "name": "gnomad-bench-frontend",
   "private": true,
   "version": "0.1.0",
+  "description": "TypeScript and Visx dashboard for the gnomAD-style variant-browser datastore benchmark.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/broadinstitute/gnomad-browser-db-bench.git",
+    "directory": "frontend"
+  },
+  "bugs": {
+    "url": "https://github.com/broadinstitute/gnomad-browser-db-bench/issues"
+  },
+  "homepage": "https://github.com/broadinstitute/gnomad-browser-db-bench#readme",
   "type": "module",
-  "description": "Phase 6 — benchmark results dashboard (TypeScript + Visx, forked style from gnomad-browser-lite/frontend). Reads the Phase-5 SQLite results store via an exported JSON snapshot.",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -p tsconfig.json && vite build",

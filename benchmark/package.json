@@ -2,7 +2,17 @@
   "name": "gnomad-bench-runner",
   "version": "0.1.0",
   "private": true,
-  "description": "Phase 5 workload runner — drives the DoE sweep against the shared Rust API and persists results to SQLite.",
+  "description": "TypeScript workload runner for reproducible gnomAD-style variant-browser datastore benchmarks.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/broadinstitute/gnomad-browser-db-bench.git",
+    "directory": "benchmark"
+  },
+  "bugs": {
+    "url": "https://github.com/broadinstitute/gnomad-browser-db-bench/issues"
+  },
+  "homepage": "https://github.com/broadinstitute/gnomad-browser-db-bench#readme",
   "type": "module",
   "engines": {
     "node": ">=22.5.0"
