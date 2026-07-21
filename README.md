@@ -142,9 +142,12 @@ operator loop and safety notes.
 ## Results and interpretation
 
 The committed dashboard fixture is synthetic and exists only to test the
-runner/dashboard contract. Local real-run databases, WAL/SHM files, logs, cloud
-state, credentials, and costly intermediate data are intentionally ignored.
-Any public result snapshot must include its harness and API revisions, workload,
+runner/dashboard contract. The deterministic CI smoke writes a temporary local
+SQLite database and deletes it; its timings are not scientific results. No real
+comparative result snapshot is published. Local real-run databases, WAL/SHM
+files, logs, cloud state, credentials, and costly intermediate data are
+intentionally ignored. Any future public result snapshot must include its
+harness and API revisions, workload,
 fixture and environment, exact command, error counts, omitted validity checks,
 and enough caveats to prevent a smoke run from being read as a production
 recommendation.

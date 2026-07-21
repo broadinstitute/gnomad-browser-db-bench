@@ -23,7 +23,8 @@ The runner and its SQLite contract are implemented and validated against
 synthetic local fixtures without cloud access. A preliminary smoke-scale cloud
 execution has also exercised the configured server arms, but it did not run all
 cold-cache and equivalence-oracle gates and is not a production comparison. No
-reviewed real-result artifact is currently committed. Subset/full execution,
+real-result artifact is published; the CI smoke is synthetic and its temporary
+database is deleted. Subset/full execution,
 high-concurrency validation, axis-2 production comparison, and real axis-3
 browser measurements remain deferred.
 

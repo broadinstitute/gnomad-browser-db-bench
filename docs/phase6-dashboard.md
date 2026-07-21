@@ -79,8 +79,9 @@ figure markup; and SVG export of a real rendered figure is a valid standalone SV
 ## Real-result review path
 
 A preliminary smoke-scale results database exists outside version control, but
-no reviewed real-result snapshot is currently committed. Larger-scale validity
-runs and final figure approval remain deferred. To inspect any real database,
+no real-result snapshot is published. The committed fixture and CI smoke are
+synthetic contract tests, not performance evidence. Larger-scale validity runs
+and final figure approval remain deferred. To inspect any real database,
 use the same export path below and keep the synthetic fallback clearly distinct.
 
 1. **Point the dashboard at the live results store** and regenerate the snapshot:
