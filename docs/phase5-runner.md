@@ -33,7 +33,8 @@ browser measurements remain deferred.
 cd benchmark
 npm ci               # exact versions from package-lock.json
 npm run typecheck    # tsc --noEmit, clean
-npm run selftest     # spins up the mock API + a temp SQLite, asserts every acceptance check
+npm run selftest     # broad synthetic acceptance suite
+npm run smoke        # one tiny fixed workload → verified temporary SQLite contract
 ```
 
 The self-test exercises, end-to-end: percentile / Little's-law / split-timing

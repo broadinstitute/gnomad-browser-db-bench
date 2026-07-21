@@ -1,5 +1,7 @@
 # gnomAD Browser Database Benchmark
 
+[![CI](https://github.com/broadinstitute/gnomad-browser-db-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/broadinstitute/gnomad-browser-db-bench/actions/workflows/ci.yml)
+
 A research benchmark harness for comparing datastore configurations behind a
 gnomAD-style variant-browser API. The harness holds the Rust API contract
 constant, drives weighted query workloads, records raw requests and aggregate
@@ -50,9 +52,18 @@ dependencies and use synthetic fixtures; they do not access gnomAD cloud
 infrastructure or run a paid benchmark.
 
 ```bash
+./scripts/verify.sh
+```
+
+The script runs the same locked runner typecheck and self-test, tiny local
+smoke benchmark, dashboard typecheck/self-test/build, and shell syntax checks as
+CI. Component commands remain available when iterating on one surface:
+
+```bash
 npm --prefix benchmark ci
 npm --prefix benchmark run typecheck
 npm --prefix benchmark run selftest
+npm --prefix benchmark run smoke
 
 npm --prefix frontend ci
 npm --prefix frontend run typecheck

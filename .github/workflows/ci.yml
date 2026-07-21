@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runner:
+    name: Runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: benchmark/package-lock.json
+      - name: Install locked dependencies
+        run: npm --prefix benchmark ci
+      - name: Typecheck runner
+        run: npm --prefix benchmark run typecheck
+      - name: Run runner self-test
+        run: npm --prefix benchmark run selftest
+
+  smoke:
+    name: Deterministic smoke benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: benchmark/package-lock.json
+      - name: Install locked dependencies
+        run: npm --prefix benchmark ci
+      - name: Run tiny benchmark against the local deterministic fixture
+        run: npm --prefix benchmark run smoke
+
+  dashboard:
+    name: Dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install locked dependencies
+        run: npm --prefix frontend ci
+      - name: Verify committed synthetic fixture is reproducible
+        run: |
+          npm --prefix frontend run make-fixture
+          git diff --exit-code -- frontend/src/fixtures/sample.json
+      - name: Typecheck dashboard
+        run: npm --prefix frontend run typecheck
+      - name: Run dashboard self-test
+        run: npm --prefix frontend run selftest
+      - name: Build dashboard
+        run: npm --prefix frontend run build
+
+  infrastructure:
+    name: Infrastructure
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.5.7
+      - name: Check shell syntax
+        run: |
+          for script in scripts/*.sh infra/provision/*.sh; do
+            bash -n "$script"
+          done
+      - name: Check Terraform formatting
+        run: terraform -chdir=infra fmt -check -recursive -diff
+      - name: Initialize Terraform without remote state
+        run: terraform -chdir=infra init -backend=false -input=false
+      - name: Validate Terraform
+        run: terraform -chdir=infra validate
